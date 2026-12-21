@@ -33,7 +33,7 @@ let
     ;
 
   drbdInitBin = "${cfg.package}/bin/drbd-init";
-  roleKubectl = "${cfg.k3sPackage}/bin/kubectl --kubeconfig ${cfg.kubeconfig}";
+  roleKubectl = "${cfg.k3sPackage}/bin/k3s kubectl --kubeconfig ${cfg.kubeconfig}";
   systemctlBin = "${config.systemd.package}/bin/systemctl";
 
   reconcileEnv = {
@@ -324,6 +324,10 @@ in
         message = "nixstorage.drbdInit.resources: each name with the promoted- prefix must fit the 63-character annotation key limit.";
       }
       {
+        assertion = lib.all (name: builtins.match "[a-z0-9][a-z0-9-]*" name != null) cfg.resources;
+        message = "nixstorage.drbdInit.resources: each resource name must match [a-z0-9][a-z0-9-]* (lowercase letters, digits and hyphens, starting with a letter or digit).";
+      }
+      {
         assertion = lib.all (p: lib.elem p cfg.resources) cfg.prefers;
         message = "nixstorage.drbdInit.prefers must be a subset of nixstorage.drbdInit.resources.";
       }
@@ -355,7 +359,7 @@ in
             RestartSec = "30s";
           };
           script = ''
-            ${roleKubectl} get node ${cfg.nodeName} -w | while read -r _line; do
+            ${roleKubectl} get node ${lib.escapeShellArg cfg.nodeName} --watch --output name | while read -r _; do
               ${systemctlBin} start --no-block drbd-reconcile-labels.service
             done
           '';

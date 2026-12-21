@@ -25,11 +25,12 @@ backup, boot, and filesystem tooling belong to other members of the family.
 | `modules/layout.nix` | `nixstorage.layout` | Declares a GPT partition table and builds it as a plain disk-image file; optionally verifies a live device against the declaration. | Builds a file; the verify pass only reads a device. |
 | `modules/scrub.nix` | `nixstorage.scrub` | Schedules idle-, RAM-, and temperature-gated `btrfs`/`xfs`/`zfs` scrubs through one heartbeat. | Yes: systemd oneshot plus timer. |
 | `modules/csrm.nix` | `nixstorage.csrm` | Runs `csrm` (Storage Resource Management, dry-run only in v1) to observe buckets and volumes, project allowances, and write a plan plus Prometheus series. | Yes: two systemd oneshots and two timers. |
+| `modules/drbd-init.nix` | `nixstorage.drbdInit` | Drives a caller-supplied prebuilt `drbd-init` binary for DRBD node initialisation, verification, maintenance, promotion guard, role labelling, and orphan demotion. | Yes: systemd units and timers. |
 
 `shape`, `delivery`, and `disks` have no `enable` option: importing the file
 is the switch, and the module only validates data. `reconciler`, `layout`,
-`scrub`, and `csrm` each carry their own `enable` because they render units
-or perform work.
+`scrub`, `csrm`, and `drbdInit` each carry their own `enable` because they
+render units or perform work.
 
 ## Flake outputs
 
@@ -45,9 +46,11 @@ or perform work.
 | `nixosModules.layout` | `modules/layout.nix` |
 | `nixosModules.scrub` | `modules/scrub.nix` |
 | `nixosModules.csrm` | `modules/csrm.nix` |
-| `nixosModules.default` | Imports all seven NixOS modules above |
+| `nixosModules.zpoolScrubHealth` | `modules/zpool-scrub-health.nix` |
+| `nixosModules.drbdInit` | `modules/drbd-init.nix` |
+| `nixosModules.default` | Imports all nine NixOS modules above |
 | `systemManagerModules.shape`, `.delivery`, `.reconciler`, `.disks`, `.layout` | The same five modules on system-manager's option surface |
-| `systemManagerModules.default` | Imports the five system-manager modules above (`scrub` and `csrm` are NixOS-only) |
+| `systemManagerModules.default` | Imports the five system-manager modules above (`scrub`, `csrm`, `zpoolScrubHealth`, and `drbdInit` are NixOS-only) |
 | `overlays.drbd` | `overlays/drbd.nix`: `drbd-reactor` and the two nixpkgs fixes the DRBD platform needs (`drbd` with the host keyutils library, `coccinelle` without its broken pcre input) |
 | `packages.<system>.drbd-reactor` | `pkgs/drbd-reactor.nix`: LINBIT's DRBD event daemon with the promoter plugin, the static release of the `ck8s` repository (upstream tag plus our patches), fetched by version and checksum |
 | `lib.partitionRoles` | The fixed partition-role catalogue (`esp`, `raw`, `luks`) |
@@ -81,7 +84,7 @@ or perform work.
 }
 ```
 
-`nixosModules.default` composes all seven modules. To use only one concern,
+`nixosModules.default` composes all nine modules. To use only one concern,
 import the specific output (`nixosModules.shape`, `nixosModules.layout`, and
 so on) instead. `nixosModules.reconciler` reads `nixiam.posix.*`
 defensively, but any declared leaf must name an identity, so a host that
@@ -288,6 +291,29 @@ job encoding.
 | `nixstorage.csrm.textfileDir` | path | `"/var/lib/node-exporter-textfile"` | node_exporter textfile directory for the Prometheus series. |
 | `nixstorage.csrm.memoryMax` | string | `"512M"` | `MemoryMax` of both units. |
 
+### `nixstorage.drbdInit` (`modules/drbd-init.nix`, NixOS only)
+
+| Option | Type | Default | Purpose |
+|---|---|---|---|
+| `nixstorage.drbdInit.enable` | bool | `false` | Renders the `drbd-init` systemd units and timers. |
+| `nixstorage.drbdInit.package` | package | required | The prebuilt `drbd-init` release package, supplied by the deploying repository. |
+| `nixstorage.drbdInit.nodeName` | string | `""` | Kubernetes/DRBD node name of this host. |
+| `nixstorage.drbdInit.domain` | string | `""` | Kubernetes label/annotation domain prefix (e.g. `drbd.example`), passed as `DRBD_DOMAIN`. |
+| `nixstorage.drbdInit.resources` | list of string | `[ ]` | Active DRBD resource names on this node; each must match `[a-z0-9][a-z0-9-]*`. |
+| `nixstorage.drbdInit.prefers` | list of string | `[ ]` | Subset of resources whose preferred slot is this node (passed via `--prefers` to `drbd-init maintenance`). |
+| `nixstorage.drbdInit.drbdPackage` | package | `pkgs.drbd` | DRBD userland package providing `drbdsetup` and `drbdadm`. |
+| `nixstorage.drbdInit.drbdReactorPackage` | package | `pkgs.drbd-reactor` | `drbd-reactor` package put on the maintenance unit's `PATH`. |
+| `nixstorage.drbdInit.k3sPackage` | package | `pkgs.k3s` | k3s package providing `k3s` and `kubectl`. |
+| `nixstorage.drbdInit.kubeconfig` | string | `"/var/lib/rancher/k3s/agent/kubelet.kubeconfig"` | Node-scoped kubeconfig used by the role and node-watch units. |
+| `nixstorage.drbdInit.noPromoteFlag` | string | `"/run/drbd-no-promote"` | Flag file whose presence refuses promotion until the node has read its own state. |
+| `nixstorage.drbdInit.mdAfter` | list of string | `[ "drbd-module.service" "drbd-tls-keys.service" ]` | Units ordered before each `drbd-md-<resource>` service. |
+| `nixstorage.drbdInit.verifyOnBootSec` | string | `"15min"` | `OnBootSec` of each `drbd-verify` timer. |
+| `nixstorage.drbdInit.verifyOnCalendar` | string | `"Sun *-*-* 03:00:00"` | `OnCalendar` of each `drbd-verify` timer. |
+| `nixstorage.drbdInit.verifyRandomizedDelaySec` | string | `"30min"` | `RandomizedDelaySec` of each `drbd-verify` timer. |
+| `nixstorage.drbdInit.healSafetyOnBootSec` | string | `"90s"` | `OnBootSec` of the `drbd-heal-safety` timer. |
+| `nixstorage.drbdInit.healSafetyOnUnitActiveSec` | string | `"1h"` | `OnUnitActiveSec` of the `drbd-heal-safety` timer. |
+| `nixstorage.drbdInit.podDeleteWaitTimeout` | string | `"150s"` | Timeout for waiting for resource pods to be deleted when the role goes down. |
+
 ## Cross-repo contract: nixiam
 
 `nixstorage.reconciler` reads identity data from `nixiam` by name and never
@@ -315,6 +341,7 @@ evaluates these outputs; no test boots a machine or touches a real device.
 | `leak-check` | Runs `nixtest.lib.mkLeakCheck` over the repository source to scan for known private patterns. |
 | `scrub-idle-gate` | Builds the rendered heartbeat script and runs it against fixture `/proc` files, checking the load gate, memory-pressure gate, fail-closed behaviour, and the `MemAvailable` floor. |
 | `csrm-renders` | Evaluates `csrm` with `enable = true` and asserts that both oneshots and both timers render, that the dry-run arguments are present, that no `evict` subcommand appears, and that the unit hardening is applied. |
+| `drbd-init-renders` | Evaluates `drbdInit` with `enable = true` and synthetic values (`node-0`, `drbd.example`, `app-a`) and asserts that every `drbd-init` unit renders with its exact subcommands, `k3s kubectl` environment, `--watch --output name` node watch, and switch-safety settings. |
 | `layout-image-build-proof` | Builds a real image with `lib/image.nix` and checks its size, partition count, names, type GUIDs, the ESP's valid FAT filesystem, and that the `raw` slot remains all zero. |
 | `layout-partuuid-proof` | Builds the same declaration twice on both the 512-byte `sgdisk` path and the 4096-byte `sfdisk` path, checking that a pinned `partUuid` reaches the image unchanged and survives a rebuild, while an unpinned partition still receives a generated GUID. |
 | `layout-verify-detects-drift` | Runs `nixstorage-layout-verify` against a real built image with a faked `readlink`: a matching declaration exits 0 with no `FAIL` line, and a deliberately drifted size exits non-zero with a `FAIL` line. |
@@ -334,6 +361,9 @@ The evaluation checks inside `eval-tests` cover, among others:
   `partUuid` values, oversized or exactly fitting partitions, lazy `result`,
   raw device nodes, dangling image references, timer rendering, and
   `fromDisk` resolution and override.
+- `drbdInit`: disabled by default emits no units; empty `nodeName`,
+  `domain`, or `resources`, an overlong or invalid resource name, and
+  `prefers` outside `resources` each fail the build.
 
 CI selects checks through `.ci/ccid.toml`. The `verify` job runs
 `native` and `list` on push and pull request; the `heavy` job runs
@@ -416,6 +446,7 @@ direction:
 | `modules/layout-verify.sh` | The read-only `sfdisk --json` drift check. |
 | `modules/scrub.nix` | Scrub scheduling and heartbeat service (options in `modules/scrub/options.nix`, script in `modules/scrub/heartbeat.nix`). |
 | `modules/csrm.nix` | `csrm` oneshots and timers. |
+| `modules/drbd-init.nix` | `drbdInit` DRBD node initialisation and role labelling units. |
 | `lib/image.nix` | Builds a resolved partition list into one plain disk-image file. |
 | `lib/partition-roles.nix` | The fixed `esp`/`raw`/`luks` role catalogue. |
 | `lib/layout-model.nix` | Layout assertions, resolved verify model, and rendered config. |
@@ -429,13 +460,14 @@ direction:
 
 ## Status
 
-Pre-alpha. All seven modules are present and checked in.
+Pre-alpha. All nine modules are present and checked in.
 
 - `shape`, `delivery`, and `disks` are pure schema plus assertions.
 - `reconciler` performs real ownership and top-directory-mode reconciliation.
 - `layout` builds real image files and ships a read-only verify pass.
 - `scrub` schedules real btrfs/xfs/zfs scrub work.
 - `csrm` defines dry-run collection units and timers.
+- `drbdInit` defines `drbd-init` node initialisation and role-labelling units.
 
 Known gap: no module yet runs `zfs set` to apply the `recordsize` and
 `compression` values declared in `nixstorage.shape`. The reconciler is

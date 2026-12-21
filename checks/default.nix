@@ -458,6 +458,14 @@ let
         "expected nixstorage.drbdInit with a resource name over 54 characters to fail the build, but it succeeded"
       )
 
+      # --- nixstorage.drbdInit: invalid resource name fails build ---
+      (check "drbd-init/invalid-resource-name-fails-the-build" (drbdInitBuildFails {
+        nixstorage.drbdInit = stubDrbdInitConfig.nixstorage.drbdInit // {
+          resources = [ "Bad_Name" ];
+          prefers = [ ];
+        };
+      }) "expected nixstorage.drbdInit with an invalid resource name to fail the build, but it succeeded")
+
       # --- nixstorage.drbdInit: prefers outside resources fails build ---
       (check "drbd-init/undeclared-prefers-fails-the-build"
         (drbdInitBuildFails {
@@ -668,6 +676,11 @@ in
         && lib.hasInfix "drbd-heal-app-a.service" svc.drbd-heal-safety.serviceConfig.ExecStart
         && lib.hasInfix "drbd-heal-app-b.service" svc.drbd-heal-safety.serviceConfig.ExecStart
         && lib.hasInfix "drbd-reconcile-labels.service" svc.drbd-node-watch.script
+        && lib.hasInfix "/bin/k3s kubectl --kubeconfig /var/lib/rancher/k3s/agent/kubelet.kubeconfig" svc.drbd-role-app-a.environment.KUBECTL
+        && svc.drbd-heal-app-a.environment.KUBECTL == svc.drbd-role-app-a.environment.KUBECTL
+        && svc.drbd-reconcile-labels.environment.KUBECTL == svc.drbd-role-app-a.environment.KUBECTL
+        && lib.hasInfix "--watch --output name" svc.drbd-node-watch.script
+        && lib.hasInfix "/bin/k3s kubectl --kubeconfig /var/lib/rancher/k3s/agent/kubelet.kubeconfig" svc.drbd-node-watch.script
         # environment and selectors
         && svc.drbd-role-app-a.environment.DRBD_DOMAIN == "drbd.example"
         && svc.drbd-role-app-a.environment.NODE == "node-0"
