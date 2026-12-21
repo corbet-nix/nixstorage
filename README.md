@@ -312,7 +312,8 @@ job encoding.
 | `nixstorage.drbdInit.enable` | bool | `false` | Renders the `drbd-init` systemd units and timers. |
 | `nixstorage.drbdInit.package` | package | required | The prebuilt `drbd-init` release package, supplied by the deploying repository. |
 | `nixstorage.drbdInit.nodeName` | string | `""` | Kubernetes/DRBD node name of this host. |
-| `nixstorage.drbdInit.domain` | string | `""` | Kubernetes label/annotation domain prefix (e.g. `drbd.example`), passed as `DRBD_DOMAIN`. |
+| `nixstorage.drbdInit.domain` | string | `""` | Kubernetes label/annotation domain prefix (e.g. `drbd.example`), passed as `DRBD_DOMAIN` and `DRBD_INIT_DOMAIN`. |
+| `nixstorage.drbdInit.maintLabel` | string | `""` | Maintenance label passed to the `drbd-maintenance` unit as `DRBD_INIT_MAINT_LABEL`. |
 | `nixstorage.drbdInit.resources` | list of string | `[ ]` | Active DRBD resource names on this node; each must match `[a-z0-9][a-z0-9-]*`. |
 | `nixstorage.drbdInit.prefers` | list of string | `[ ]` | Subset of resources whose preferred slot is this node (passed via `--prefers` to `drbd-init maintenance`). |
 | `nixstorage.drbdInit.drbdPackage` | package | `pkgs.drbd` | DRBD userland package providing `drbdsetup` and `drbdadm`. |
@@ -376,8 +377,10 @@ The evaluation checks inside `eval-tests` cover, among others:
   raw device nodes, dangling image references, timer rendering, and
   `fromDisk` resolution and override.
 - `drbdInit`: disabled by default emits no units; empty `nodeName`,
-  `domain`, or `resources`, an overlong or invalid resource name, and
-  `prefers` outside `resources` each fail the build.
+  `domain`, `maintLabel`, or `resources`, an overlong or invalid resource name, and
+  `prefers` outside `resources` each fail the build; every rendered
+  `drbd-init` unit carries `DRBD_INIT_DOMAIN`, and `drbd-maintenance`
+  additionally carries `DRBD_INIT_MAINT_LABEL`.
 
 CI selects checks through `.ci/ccid.toml`. The `verify` job runs
 `native` and `list` on push and pull request; the `heavy` job runs

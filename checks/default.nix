@@ -251,6 +251,7 @@ let
       package = stubDrbdInitPackage;
       nodeName = "node-0";
       domain = "drbd.example";
+      maintLabel = "example.ch/maintenance";
       resources = [ "app-a" ];
       drbdPackage = pkgs.hello;
       drbdReactorPackage = pkgs.hello;
@@ -660,6 +661,44 @@ let
         };
       }) "expected nixstorage.drbdInit with empty domain to fail the build, but it succeeded")
 
+      # --- nixstorage.drbdInit: empty maintLabel fails build ---
+      (check "drbd-init/empty-maint-label-fails-the-build" (drbdInitBuildFails {
+        nixstorage.drbdInit = stubDrbdInitConfig.nixstorage.drbdInit // {
+          maintLabel = "";
+        };
+      }) "expected nixstorage.drbdInit with empty maintLabel to fail the build, but it succeeded")
+
+      # --- nixstorage.drbdInit: every drbd-init unit renders DRBD_INIT_DOMAIN; the
+      # maintenance unit renders both settings ---
+      (
+        let
+          cfg = evalDrbdInitOnly stubDrbdInitConfig;
+          svc = cfg.systemd.services;
+          domainUnits = [
+            "drbd-md-app-a"
+            "drbd-init-app-a"
+            "drbd-verify-app-a"
+            "drbd-role-app-a"
+            "drbd-heal-app-a"
+            "drbd-reconcile-labels"
+            "drbd-promote@"
+            "drbd-promote-refused@"
+            "drbd-maintenance"
+          ];
+          missingDomain = lib.filter (
+            name: svc.${name}.environment.DRBD_INIT_DOMAIN or null != "drbd.example"
+          ) domainUnits;
+        in
+        check "drbd-init/render-both-settings"
+          (
+            missingDomain == [ ]
+            && svc.drbd-maintenance.environment.DRBD_DOMAIN == "drbd.example"
+            && svc.drbd-maintenance.environment.DRBD_INIT_DOMAIN == "drbd.example"
+            && svc.drbd-maintenance.environment.DRBD_INIT_MAINT_LABEL == "example.ch/maintenance"
+          )
+          "expected every drbd-init unit to render DRBD_INIT_DOMAIN, and drbd-maintenance to render DRBD_INIT_MAINT_LABEL; missing on: ${lib.concatStringsSep ", " missingDomain}"
+      )
+
       # --- nixstorage.drbdInit: over-long resource name fails build ---
       (check "drbd-init/overlong-resource-fails-the-build"
         (drbdInitBuildFails {
@@ -1033,6 +1072,7 @@ in
           package = stubDrbdInitPackage;
           nodeName = "node-0";
           domain = "drbd.example";
+          maintLabel = "example.ch/maintenance";
           resources = [
             "app-a"
             "app-b"

@@ -38,6 +38,7 @@ let
 
   reconcileEnv = {
     DRBD_DOMAIN = cfg.domain;
+    DRBD_INIT_DOMAIN = cfg.domain;
     KUBECTL = roleKubectl;
     NODE = cfg.nodeName;
     DRBDSETUP = "${cfg.drbdPackage}/bin/drbdsetup";
@@ -65,6 +66,9 @@ let
         restartIfChanged = false;
         stopIfChanged = false;
         path = [ cfg.drbdPackage ];
+        environment = {
+          DRBD_INIT_DOMAIN = cfg.domain;
+        };
         serviceConfig = {
           Type = "oneshot";
           RemainAfterExit = true;
@@ -93,6 +97,9 @@ let
           pkgs.util-linux
           pkgs.e2fsprogs
         ];
+        environment = {
+          DRBD_INIT_DOMAIN = cfg.domain;
+        };
         serviceConfig = {
           Type = "simple";
           Restart = "no";
@@ -111,6 +118,9 @@ let
         wants = [ "drbd.service" ];
         restartIfChanged = false;
         path = [ cfg.drbdPackage ];
+        environment = {
+          DRBD_INIT_DOMAIN = cfg.domain;
+        };
         serviceConfig = {
           Type = "oneshot";
           KeyringMode = "shared";
@@ -150,6 +160,7 @@ let
         stopIfChanged = false;
         environment = {
           DRBD_DOMAIN = cfg.domain;
+          DRBD_INIT_DOMAIN = cfg.domain;
           KUBECTL = roleKubectl;
           NODE = cfg.nodeName;
           DRBDSETUP = "${cfg.drbdPackage}/bin/drbdsetup";
@@ -214,7 +225,13 @@ in
     domain = mkOption {
       type = types.str;
       default = "";
-      description = "Kubernetes label/annotation domain prefix (e.g. drbd.example), passed as DRBD_DOMAIN.";
+      description = "Kubernetes label/annotation domain prefix (e.g. drbd.example), passed as DRBD_DOMAIN and DRBD_INIT_DOMAIN.";
+    };
+
+    maintLabel = mkOption {
+      type = types.str;
+      default = "";
+      description = "Maintenance label passed to the maintenance unit as DRBD_INIT_MAINT_LABEL.";
     };
 
     resources = mkOption {
@@ -316,6 +333,10 @@ in
         message = "nixstorage.drbdInit.domain must be non-empty when enabled.";
       }
       {
+        assertion = cfg.maintLabel != "";
+        message = "nixstorage.drbdInit.maintLabel must be non-empty when enabled.";
+      }
+      {
         assertion = cfg.resources != [ ];
         message = "nixstorage.drbdInit.resources must be non-empty when enabled.";
       }
@@ -387,6 +408,11 @@ in
             cfg.drbdReactorPackage
             pkgs.systemd
           ];
+          environment = {
+            DRBD_DOMAIN = cfg.domain;
+            DRBD_INIT_DOMAIN = cfg.domain;
+            DRBD_INIT_MAINT_LABEL = cfg.maintLabel;
+          };
           serviceConfig = {
             Type = "simple";
             Restart = "always";
@@ -407,6 +433,7 @@ in
             OnFailure = "drbd-promote-refused@%i.service";
           };
           environment = {
+            DRBD_INIT_DOMAIN = cfg.domain;
             DRBD_NO_PROMOTE_FLAG = cfg.noPromoteFlag;
             DRBDSETUP = "${cfg.drbdPackage}/bin/drbdsetup";
           };
@@ -421,6 +448,7 @@ in
         "drbd-promote-refused@" = {
           description = "drbd-init: demote after a refused DRBD promotion for %i";
           environment = {
+            DRBD_INIT_DOMAIN = cfg.domain;
             DRBDSETUP = "${cfg.drbdPackage}/bin/drbdsetup";
             SYSTEMCTL = systemctlBin;
           };
