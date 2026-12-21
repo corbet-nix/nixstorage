@@ -80,6 +80,8 @@ in
   nixosModules.zpoolScrubHealth = ./modules/zpool-scrub-health.nix;
   # nixstorage.drbdInit -- DRBD node initialisation and role labelling driven by the prebuilt drbd-init binary; NixOS-only (systemd units), like scrub, csrm and zpoolScrubHealth.
   nixosModules.drbdInit = ./modules/drbd-init.nix;
+  # nixstorage.officeViews -- ID-mapped office-view bind mounts; the mount helper script is supplied by the caller via mountScript. NixOS-only (systemd units), like scrub, csrm, zpoolScrubHealth and drbdInit.
+  nixosModules.officeViews = ./modules/office-views.nix;
   nixosModules.default = {
     imports = [
       self.nixosModules.shape
@@ -92,6 +94,7 @@ in
       self.nixosModules.csrm
       self.nixosModules.zpoolScrubHealth
       self.nixosModules.drbdInit
+      self.nixosModules.officeViews
     ];
   };
 
@@ -186,6 +189,7 @@ in
       csrmModule = self.nixosModules.csrm;
       zpoolScrubHealthModule = self.nixosModules.zpoolScrubHealth;
       drbdInitModule = self.nixosModules.drbdInit;
+      officeViewsModule = self.nixosModules.officeViews;
     }
   );
 

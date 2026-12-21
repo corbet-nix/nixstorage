@@ -46,6 +46,7 @@
   csrmModule,
   zpoolScrubHealthModule,
   drbdInitModule,
+  officeViewsModule,
 }:
 
 let
@@ -198,6 +199,39 @@ let
     .success;
 
   stubDrbdInitPackage = pkgs.writeShellScriptBin "drbd-init" "exit 0";
+
+  evalOfficeViewsOnly =
+    extraConfig:
+    (import (nixpkgs + "/nixos/lib/eval-config.nix") {
+      inherit system;
+      modules = [
+        officeViewsModule
+        extraConfig
+        bareStubs
+      ];
+    }).config;
+
+  officeViewsBuildFails =
+    extraConfig:
+    !(builtins.tryEval (builtins.seq (evalOfficeViewsOnly extraConfig).system.build.toplevel true))
+    .success;
+
+  stubOfficeViewMountScript = pkgs.writeScript "stub-office-view-mount.sh" "#!/bin/sh\nexit 0\n";
+
+  officeViewFixture = {
+    nixstorage.officeViews = {
+      mountScript = stubOfficeViewMountScript;
+      views.app = {
+        dataset = "tank/app";
+        source = "/tank/app/data";
+        target = "/run/views/app";
+        diskUid = 1000;
+        diskGid = 1000;
+        viewUid = 2000;
+        viewGid = 2000;
+      };
+    };
+  };
 
   stubDrbdInitConfig = {
     nixstorage.drbdInit = {
@@ -631,6 +665,115 @@ let
           prefers = [ ];
         };
       }) "expected nixstorage.drbdInit with an invalid resource name to fail the build, but it succeeded")
+
+      # --- nixstorage.officeViews: no views -> only the etc entry, no services ---
+      (
+        let
+          cfg = evalOfficeViewsOnly { };
+        in
+        check "office-views/no-views-only-etc" (
+          cfg.environment.etc ? "nixstorage/office-view-mount"
+          && !(cfg.systemd.services ? "nixstorage-office-view-app")
+          && !(cfg.systemd.services ? k3s)
+        ) "expected no views to install only the etc entry and no view services"
+      )
+
+      # --- nixstorage.officeViews: one neutral view renders the exact service ---
+      (
+        let
+          cfg = evalOfficeViewsOnly officeViewFixture;
+          svc = cfg.systemd.services.nixstorage-office-view-app;
+          expectedUp =
+            "up "
+            + lib.escapeShellArg "tank/app"
+            + " "
+            + lib.escapeShellArg "/tank/app/data"
+            + " "
+            + lib.escapeShellArg "/run/views/app"
+            + " "
+            + lib.escapeShellArg "1000"
+            + " "
+            + lib.escapeShellArg "1000"
+            + " "
+            + lib.escapeShellArg "2000"
+            + " "
+            + lib.escapeShellArg "2000";
+          expectedDown = "down " + lib.escapeShellArg "/run/views/app";
+        in
+        check "office-views/one-view-renders-service" (
+          svc.description == "ID-mapped app view of human-owned data"
+          &&
+            svc.wantedBy == [
+              "multi-user.target"
+              "k3s.service"
+            ]
+          && svc.before == [ "k3s.service" ]
+          && svc.requires == [ "zfs-mount.service" ]
+          && svc.after == [ "zfs-mount.service" ]
+          && svc.serviceConfig.Type == "oneshot"
+          && svc.serviceConfig.RemainAfterExit == true
+          && svc.serviceConfig.TimeoutStartSec == 30
+          && svc.serviceConfig.TimeoutStopSec == 30
+          && lib.hasInfix expectedUp svc.serviceConfig.ExecStart
+          && lib.hasInfix expectedDown svc.serviceConfig.ExecStop
+          && cfg.environment.etc ? "nixstorage/office-view-mount"
+          && !(cfg.systemd.services ? k3s)
+        ) "expected the exact office-view service fields and no k3s.service definition"
+      )
+
+      # --- nixstorage.officeViews: duplicate target fails build ---
+      (check "office-views/duplicate-target-fails-the-build" (officeViewsBuildFails {
+        nixstorage.officeViews = {
+          mountScript = stubOfficeViewMountScript;
+          views.a = {
+            dataset = "tank/app";
+            source = "/tank/app/data";
+            target = "/run/views/app";
+            diskUid = 1000;
+            diskGid = 1000;
+            viewUid = 2000;
+            viewGid = 2000;
+          };
+          views.b = {
+            dataset = "tank/app";
+            source = "/tank/app/data";
+            target = "/run/views/app";
+            diskUid = 1000;
+            diskGid = 1000;
+            viewUid = 2000;
+            viewGid = 2000;
+          };
+        };
+      }) "expected two office views sharing one target to fail the build, but it succeeded")
+
+      # --- nixstorage.officeViews: missing mountScript with a view fails build ---
+      (check "office-views/missing-mount-script-fails-the-build" (officeViewsBuildFails {
+        nixstorage.officeViews.views.app = {
+          dataset = "tank/app";
+          source = "/tank/app/data";
+          target = "/run/views/app";
+          diskUid = 1000;
+          diskGid = 1000;
+          viewUid = 2000;
+          viewGid = 2000;
+        };
+      }) "expected a view declared without mountScript to fail the build, but it succeeded")
+
+      # --- nixstorage.officeViews: empty source fails build ---
+      (check "office-views/empty-source-fails-the-build" (officeViewsBuildFails {
+        nixstorage.officeViews = {
+          mountScript = stubOfficeViewMountScript;
+          views.app = {
+            dataset = "tank/app";
+            source = "";
+            target = "/run/views/app";
+            diskUid = 1000;
+            diskGid = 1000;
+            viewUid = 2000;
+            viewGid = 2000;
+          };
+        };
+      }) "expected a view with an empty source to fail the build, but it succeeded")
 
       # --- nixstorage.drbdInit: prefers outside resources fails build ---
       (check "drbd-init/undeclared-prefers-fails-the-build"

@@ -27,11 +27,20 @@ backup, boot, and filesystem tooling belong to other members of the family.
 | `modules/scrub.nix` | `nixstorage.scrub` | Schedules idle-, RAM-, and temperature-gated `btrfs`/`xfs`/`zfs` scrubs through one heartbeat. | Yes: systemd oneshot plus timer. |
 | `modules/csrm.nix` | `nixstorage.csrm` | Runs `csrm` (Storage Resource Management, dry-run only in v1) to observe buckets and volumes, project allowances, and write a plan plus Prometheus series. | Yes: two systemd oneshots and two timers. |
 | `modules/drbd-init.nix` | `nixstorage.drbdInit` | Drives a caller-supplied prebuilt `drbd-init` binary for DRBD node initialisation, verification, maintenance, promotion guard, role labelling, and orphan demotion. | Yes: systemd units and timers. |
+| `modules/office-views.nix` | `nixstorage.officeViews` | Establishes ID-mapped bind-mount views of human-owned data at declared targets, through a caller-supplied mount helper script. | Yes: one oneshot per view. |
 
 `shape`, `delivery`, and `disks` have no `enable` option: importing the file
 is the switch, and the module only validates data. `reconciler`, `layout`,
 `scrub`, `csrm`, and `drbdInit` each carry their own `enable` because they
-render units or perform work.
+render units or perform work. `officeViews` has no `enable` either: it is
+inert with no views except for the installed mount-helper wrapper.
+
+An office view is a bind mount that presents human-owned data at a target
+path under different numeric identities: the data on disk keeps its own
+uid/gid, while the view appears owned by the view uid/gid. The module
+renders one oneshot service per view; the mount helper script and every
+numeric identity are supplied by the caller, which resolves them from its
+own identity source.
 
 ## Flake outputs
 
@@ -49,9 +58,10 @@ render units or perform work.
 | `nixosModules.csrm` | `modules/csrm.nix` |
 | `nixosModules.zpoolScrubHealth` | `modules/zpool-scrub-health.nix` |
 | `nixosModules.drbdInit` | `modules/drbd-init.nix` |
-| `nixosModules.default` | Imports all nine NixOS modules above |
+| `nixosModules.officeViews` | `modules/office-views.nix` |
+| `nixosModules.default` | Imports all ten NixOS modules above |
 | `systemManagerModules.shape`, `.delivery`, `.reconciler`, `.disks`, `.layout` | The same five modules on system-manager's option surface |
-| `systemManagerModules.default` | Imports the five system-manager modules above (`scrub`, `csrm`, `zpoolScrubHealth`, and `drbdInit` are NixOS-only) |
+| `systemManagerModules.default` | Imports the five system-manager modules above (`scrub`, `csrm`, `zpoolScrubHealth`, `drbdInit`, and `officeViews` are NixOS-only) |
 | `overlays.drbd` | `overlays/drbd.nix`: `drbd-reactor` and the two nixpkgs fixes the DRBD platform needs (`drbd` with the host keyutils library, `coccinelle` without its broken pcre input) |
 | `packages.<system>.drbd-reactor` | `pkgs/drbd-reactor.nix`: LINBIT's DRBD event daemon with the promoter plugin, the static release of the `ck8s` repository (upstream tag plus our patches), fetched by version and checksum |
 | `lib.partitionRoles` | The fixed partition-role catalogue (`esp`, `raw`, `luks`) |
@@ -85,7 +95,7 @@ render units or perform work.
 }
 ```
 
-`nixosModules.default` composes all nine modules. To use only one concern,
+`nixosModules.default` composes all ten modules. To use only one concern,
 import the specific output (`nixosModules.shape`, `nixosModules.layout`, and
 so on) instead. `nixosModules.reconciler` reads `nixiam.posix.*`
 defensively, but any declared leaf must name an identity, so a host that
@@ -450,6 +460,7 @@ direction:
 | `modules/scrub.nix` | Scrub scheduling and heartbeat service (options in `modules/scrub/options.nix`, script in `modules/scrub/heartbeat.nix`). |
 | `modules/csrm.nix` | `csrm` oneshots and timers. |
 | `modules/drbd-init.nix` | `drbdInit` DRBD node initialisation and role labelling units. |
+| `modules/office-views.nix` | `officeViews` ID-mapped view mounts through a caller-supplied mount helper. |
 | `lib/image.nix` | Builds a resolved partition list into one plain disk-image file. |
 | `lib/partition-roles.nix` | The fixed `esp`/`raw`/`luks` role catalogue. |
 | `lib/layout-model.nix` | Layout assertions, resolved verify model, and rendered config. |
@@ -463,7 +474,7 @@ direction:
 
 ## Status
 
-Pre-alpha. All nine modules are present and checked in.
+Pre-alpha. All ten modules are present and checked in.
 
 - `shape`, `delivery`, and `disks` are pure schema plus assertions.
 - `reconciler` performs real ownership and top-directory-mode reconciliation.
