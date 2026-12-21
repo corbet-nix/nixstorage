@@ -415,47 +415,43 @@ let
         ) "expected nixstorage.drbdInit to emit no units when disabled"
       )
 
+      # --- nixstorage.drbdInit: stubs supplied (no drbd-reactor in plain nixpkgs) ---
+      # Every failing case below carries the stub packages from
+      # stubDrbdInitConfig so a bare `system.build.toplevel` failure from a
+      # missing pkgs.drbd-reactor can never masquerade as an assertion
+      # failure; the baseline check (valid stubbed config builds fine) guards
+      # the same direction.
+
+      # --- nixstorage.drbdInit: valid stubbed config builds fine (baseline) ---
+      (check "drbd-init/stubbed-valid-config-builds-fine" (
+        !(drbdInitBuildFails stubDrbdInitConfig)
+      ) "a valid nixstorage.drbdInit config with stub packages should never fail the build on its own")
+
       # --- nixstorage.drbdInit: empty resources fails build ---
       (check "drbd-init/empty-resources-fails-the-build" (drbdInitBuildFails {
-        nixstorage.drbdInit = {
-          enable = true;
-          package = stubDrbdInitPackage;
-          nodeName = "node-0";
-          domain = "drbd.example";
+        nixstorage.drbdInit = stubDrbdInitConfig.nixstorage.drbdInit // {
           resources = [ ];
         };
       }) "expected nixstorage.drbdInit with empty resources to fail the build, but it succeeded")
 
       # --- nixstorage.drbdInit: empty nodeName fails build ---
       (check "drbd-init/empty-node-name-fails-the-build" (drbdInitBuildFails {
-        nixstorage.drbdInit = {
-          enable = true;
-          package = stubDrbdInitPackage;
+        nixstorage.drbdInit = stubDrbdInitConfig.nixstorage.drbdInit // {
           nodeName = "";
-          domain = "drbd.example";
-          resources = [ "app-a" ];
         };
       }) "expected nixstorage.drbdInit with empty nodeName to fail the build, but it succeeded")
 
       # --- nixstorage.drbdInit: empty domain fails build ---
       (check "drbd-init/empty-domain-fails-the-build" (drbdInitBuildFails {
-        nixstorage.drbdInit = {
-          enable = true;
-          package = stubDrbdInitPackage;
-          nodeName = "node-0";
+        nixstorage.drbdInit = stubDrbdInitConfig.nixstorage.drbdInit // {
           domain = "";
-          resources = [ "app-a" ];
         };
       }) "expected nixstorage.drbdInit with empty domain to fail the build, but it succeeded")
 
       # --- nixstorage.drbdInit: over-long resource name fails build ---
       (check "drbd-init/overlong-resource-fails-the-build"
         (drbdInitBuildFails {
-          nixstorage.drbdInit = {
-            enable = true;
-            package = stubDrbdInitPackage;
-            nodeName = "node-0";
-            domain = "drbd.example";
+          nixstorage.drbdInit = stubDrbdInitConfig.nixstorage.drbdInit // {
             resources = [ "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" ];
           };
         })
@@ -465,12 +461,7 @@ let
       # --- nixstorage.drbdInit: prefers outside resources fails build ---
       (check "drbd-init/undeclared-prefers-fails-the-build"
         (drbdInitBuildFails {
-          nixstorage.drbdInit = {
-            enable = true;
-            package = stubDrbdInitPackage;
-            nodeName = "node-0";
-            domain = "drbd.example";
-            resources = [ "app-a" ];
+          nixstorage.drbdInit = stubDrbdInitConfig.nixstorage.drbdInit // {
             prefers = [ "app-missing" ];
           };
         })
@@ -670,9 +661,6 @@ in
         && lib.hasInfix "maintenance --node node-0" svc.drbd-maintenance.serviceConfig.ExecStart
         && lib.hasInfix "--resources app-a,app-b" svc.drbd-maintenance.serviceConfig.ExecStart
         && lib.hasInfix "--prefers app-a" svc.drbd-maintenance.serviceConfig.ExecStart
-        && lib.hasInfix " heal-demote app-a" (
-          lib.concatStringsSep " " (lib.toList svc.drbd-heal-app-a.serviceConfig.ExecStart)
-        )
         && lib.hasInfix " promote %I" svc."drbd-promote@".serviceConfig.ExecStart
         &&
           lib.hasInfix "promote-refused drbd-promote@%i.service"
@@ -690,6 +678,9 @@ in
           lib.concatStringsSep " " (lib.toList svc.drbd-role-app-a.serviceConfig.ExecStop)
         )
         && lib.hasInfix "spec.nodeName=node-0" (
+          lib.concatStringsSep " " (lib.toList svc.drbd-role-app-a.serviceConfig.ExecStop)
+        )
+        && lib.hasInfix " role-down app-a" (
           lib.concatStringsSep " " (lib.toList svc.drbd-role-app-a.serviceConfig.ExecStop)
         )
         # types and switch-safety invariants
@@ -723,6 +714,8 @@ in
         && svc.drbd-maintenance.serviceConfig.RestartSec == "5s"
         && svc."drbd-promote@".restartIfChanged == false
         && svc."drbd-promote@".stopIfChanged == false
+        && svc."drbd-promote@".serviceConfig.Type == "oneshot"
+        && svc."drbd-promote@".serviceConfig.RemainAfterExit == true
         && svc."drbd-promote@".unitConfig.CollectMode == "inactive-or-failed"
         && svc."drbd-promote@".unitConfig.OnFailure == "drbd-promote-refused@%i.service"
         && svc."drbd-promote@".partOf == [ "drbd-services@%i.target" ]

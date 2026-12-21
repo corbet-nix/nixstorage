@@ -407,7 +407,8 @@ in
             DRBDSETUP = "${cfg.drbdPackage}/bin/drbdsetup";
           };
           serviceConfig = {
-            Type = "simple";
+            Type = "oneshot";
+            RemainAfterExit = true;
             ExecStart = "${drbdInitBin} promote %I";
             ExecStop = "${cfg.drbdPackage}/bin/drbdsetup secondary %I";
           };
