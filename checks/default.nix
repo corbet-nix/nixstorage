@@ -43,6 +43,7 @@
   layoutModule,
   scrubModule,
   csrmModule,
+  zpoolScrubHealthModule,
 }:
 
 let
@@ -124,6 +125,24 @@ let
   scrubBuildFails =
     extraConfig:
     !(builtins.tryEval (builtins.seq (evalScrubOnly extraConfig).system.build.toplevel true)).success;
+
+  evalZpoolScrubHealthOnly =
+    extraConfig:
+    (import (nixpkgs + "/nixos/lib/eval-config.nix") {
+      inherit system;
+      modules = [
+        zpoolScrubHealthModule
+        extraConfig
+        bareStubs
+      ];
+    }).config;
+
+  zpoolScrubHealthBuildFails =
+    extraConfig:
+    !(builtins.tryEval (builtins.seq (evalZpoolScrubHealthOnly extraConfig).system.build.toplevel true))
+    .success;
+
+  stubScrubHealthScript = pkgs.writeScript "stub-scrub-health.sh" "#!/bin/sh\nexit 0\n";
 
   check = name: ok: detail: { inherit name ok detail; };
 
@@ -290,6 +309,67 @@ let
           (lib.strings.hasInfix expected scriptText)
           "expected the heartbeat script to contain the literal bash expansion 'groups/\${group:-__solo-\$name}.lock' -- if this fails, an un-escaped \${...} is being silently stripped again, and every job (grouped or not) is getting its own private, never-contended lockfile"
       )
+
+      # --- nixstorage.zpoolScrubHealth: disabled by default emits no units ---
+      (
+        let
+          disabled = evalZpoolScrubHealthOnly { };
+        in
+        check "zpool-scrub-health/disabled-by-default-emits-no-units" (
+          !(disabled.systemd.services ? zpool-scrub-health) && !(disabled.systemd.timers ? zpool-scrub-health)
+        ) "expected nixstorage.zpoolScrubHealth to emit no service or timer when disabled"
+      )
+
+      # --- nixstorage.zpoolScrubHealth: enabled with null tokenFile fails build ---
+      (check "zpool-scrub-health/null-tokenfile-fails-the-build" (zpoolScrubHealthBuildFails {
+        nixstorage.zpoolScrubHealth = {
+          enable = true;
+          script = stubScrubHealthScript;
+          pools = [ "tank" ];
+          pushUrl = "http://127.0.0.1:8481";
+          group = "storage";
+          tokenFile = null;
+        };
+      }) "expected nixstorage.zpoolScrubHealth with tokenFile = null to fail the build, but it succeeded")
+
+      # --- nixstorage.zpoolScrubHealth: enabled with empty pools fails build ---
+      (check "zpool-scrub-health/empty-pools-fails-the-build" (zpoolScrubHealthBuildFails {
+        nixstorage.zpoolScrubHealth = {
+          enable = true;
+          script = stubScrubHealthScript;
+          pools = [ ];
+          pushUrl = "http://127.0.0.1:8481";
+          group = "storage";
+          tokenFile = "/run/secrets/token";
+        };
+      }) "expected nixstorage.zpoolScrubHealth with pools = [] to fail the build, but it succeeded")
+
+      # --- nixstorage.zpoolScrubHealth: non-positive deadlines fail build ---
+      (check "zpool-scrub-health/non-positive-pass-max-days-fails-the-build" (zpoolScrubHealthBuildFails {
+        nixstorage.zpoolScrubHealth = {
+          enable = true;
+          script = stubScrubHealthScript;
+          pools = [ "tank" ];
+          passMaxDays = 0;
+          pushUrl = "http://127.0.0.1:8481";
+          group = "storage";
+          tokenFile = "/run/secrets/token";
+        };
+      }) "expected nixstorage.zpoolScrubHealth with passMaxDays = 0 to fail the build, but it succeeded")
+
+      (check "zpool-scrub-health/non-positive-cycle-max-days-fails-the-build" (zpoolScrubHealthBuildFails
+        {
+          nixstorage.zpoolScrubHealth = {
+            enable = true;
+            script = stubScrubHealthScript;
+            pools = [ "tank" ];
+            cycleMaxDays = 0;
+            pushUrl = "http://127.0.0.1:8481";
+            group = "storage";
+            tokenFile = "/run/secrets/token";
+          };
+        }
+      ) "expected nixstorage.zpoolScrubHealth with cycleMaxDays = 0 to fail the build, but it succeeded")
     ];
 
   failed = builtins.filter (r: !r.ok) results;
@@ -388,6 +468,48 @@ in
     in
     assert lib.assertMsg ok "nixstorage.csrm did not render the expected dry-run units and timers";
     pkgs.writeText "csrm-renders" "ok";
+  # zpoolScrubHealth renders its oneshot service, environment, script invocation, and 6h timer (eval-time proof)
+  zpool-scrub-health-renders =
+    let
+      cfg = evalZpoolScrubHealthOnly {
+        nixstorage.zpoolScrubHealth = {
+          enable = true;
+          pools = [
+            "tank"
+            "archive"
+          ];
+          pushUrl = "http://127.0.0.1:8481";
+          group = "storage";
+          tokenFile = "/run/secrets/token";
+          script = stubScrubHealthScript;
+        };
+      };
+      svc = cfg.systemd.services.zpool-scrub-health;
+      tmr = cfg.systemd.timers.zpool-scrub-health;
+      expectedExec = builtins.unsafeDiscardStringContext "exec bash ${stubScrubHealthScript} tank archive";
+      ok =
+        builtins.removeAttrs svc.environment [ "PATH" ] == {
+          TOKENFILE = "/run/secrets/token";
+          PUSHURL = "http://127.0.0.1:8481";
+          PUSHSUFFIX = "";
+          GROUP = "storage";
+          PASS_MAX_DAYS = "35";
+          CYCLE_MAX_DAYS = "60";
+        }
+        && svc.environment ? PATH
+        && lib.hasInfix expectedExec svc.script
+        && lib.hasInfix "unit-script-zpool-scrub-health-start" svc.serviceConfig.ExecStart
+        && svc.serviceConfig.Type == "oneshot"
+        && svc.serviceConfig.TimeoutStartSec == "5min"
+        && svc.after == [ "network-online.target" ]
+        && svc.wants == [ "network-online.target" ]
+        && tmr.wantedBy == [ "timers.target" ]
+        && tmr.timerConfig.OnCalendar == "*-*-* 00/6:20:00"
+        && tmr.timerConfig.Persistent == true
+        && tmr.timerConfig.RandomizedDelaySec == "5min";
+    in
+    assert lib.assertMsg ok "nixstorage.zpoolScrubHealth did not render the expected service and timer";
+    pkgs.writeText "zpool-scrub-health-renders" "ok";
   # the DRBD overlay evaluates and carries both fixes: drbd has the host keyutils, coccinelle no broken pcre input (eval-time proof; nothing is built)
   drbd-overlay =
     let

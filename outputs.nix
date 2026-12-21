@@ -71,6 +71,8 @@ in
   nixosModules.scrub = ./modules/scrub.nix;
   # nixstorage.csrm -- runs csrm (Storage Resource Management, dry-run only in v1) as two timers; NixOS-only (systemd units), like scrub.
   nixosModules.csrm = ./modules/csrm.nix;
+  # nixstorage.zpoolScrubHealth -- evaluates zpool scrub cycle health on a timer and publishes status; NixOS-only (systemd units), like scrub and csrm.
+  nixosModules.zpoolScrubHealth = ./modules/zpool-scrub-health.nix;
   nixosModules.default = {
     imports = [
       self.nixosModules.shape
@@ -80,6 +82,7 @@ in
       self.nixosModules.layout
       self.nixosModules.scrub
       self.nixosModules.csrm
+      self.nixosModules.zpoolScrubHealth
     ];
   };
 
@@ -170,6 +173,7 @@ in
       layoutModule = self.nixosModules.layout;
       scrubModule = self.nixosModules.scrub;
       csrmModule = self.nixosModules.csrm;
+      zpoolScrubHealthModule = self.nixosModules.zpoolScrubHealth;
     }
   );
 
