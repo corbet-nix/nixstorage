@@ -19,6 +19,7 @@ backup, boot, and filesystem tooling belong to other members of the family.
 | Module | Namespace | What it does | Acts? |
 |---|---|---|---|
 | `modules/shape.nix` | `nixstorage.shape` | Declares dataset classes (`recordsize`, `compression`, extra properties) and assigns datasets to them. Validates class names and the `subtreeMountable` ancestor chain. | No: schema and assertions only. |
+| `modules/shape-converge.nix` | `nixstorage.shapeConverge` | Runs `zfs set` for the classes and datasets `nixstorage.shape` declares, on datasets that already exist; never creates or destroys one. | Yes: systemd oneshot plus optional timer. |
 | `modules/delivery.nix` | `nixstorage.delivery` | Declares delivery categories: host `source`, `$HOME` leaf, XDG role, consumer scope, and delivery mechanism. | No: schema and assertions only. |
 | `modules/disks.nix` | `nixstorage.disks` | Names each physical device once, by a stable `/dev/disk/by-*` path, so consumers read a name instead of retyping a path. | No: data only. |
 | `modules/reconciler.nix` | `nixstorage.reconciler` | Converges on-disk uid/gid and top-directory mode for declared roots and leaves with an idempotent `chown -h`/`chmod` pass. | Yes: systemd oneshot plus optional timer. |
@@ -438,6 +439,8 @@ direction:
 | `pkgs/drbd-reactor.nix` | The drbd-reactor package: the fetch of the `ck8s` release archive. |
 | `overlays/drbd.nix` | The DRBD overlay: drbd-reactor plus the `drbd` and `coccinelle` fixes. |
 | `modules/shape.nix` | Dataset classes and datasets (schema in `modules/shape/submodules.nix`). |
+| `modules/shape-converge.nix` | The `shapeConverge` options, rendered model, and units. |
+| `modules/shape-converge.sh` | The `zfs set` pass over the declared datasets. |
 | `modules/delivery.nix` | Delivery categories. |
 | `modules/disks.nix` | The physical-disk table. |
 | `modules/reconciler.nix` | Reconciler options, assertions, and service wiring (schemas in `modules/reconciler/options.nix`, service in `modules/reconciler/service.nix`). |
@@ -468,10 +471,6 @@ Pre-alpha. All nine modules are present and checked in.
 - `scrub` schedules real btrfs/xfs/zfs scrub work.
 - `csrm` defines dry-run collection units and timers.
 - `drbdInit` defines `drbd-init` node initialisation and role-labelling units.
-
-Known gap: no module yet runs `zfs set` to apply the `recordsize` and
-`compression` values declared in `nixstorage.shape`. The reconciler is
-scoped to ownership and mode.
 
 ## Related projects
 

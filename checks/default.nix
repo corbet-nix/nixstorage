@@ -39,6 +39,7 @@
   shapeModule,
   deliveryModule,
   reconcilerModule,
+  shapeConvergeModule,
   disksModule,
   layoutModule,
   scrubModule,
@@ -61,10 +62,10 @@ let
   };
 
   # ── NixOS eval fixtures ──────────────────────────────────────────────────
-  # `evalShapeDeliveryReconciler`: shape+delivery+reconciler, WITHOUT nixiam --
-  # every fixture below leaves nixstorage.reconciler untouched (default
-  # disabled, no ownership/leaves declared), which reconciler.nix's own
-  # header states is the one case that needs no nixiam import at all.
+  # `evalShapeDeliveryReconciler`: shape+delivery+reconciler+shapeConverge, WITHOUT
+  # nixiam -- every fixture below leaves nixstorage.reconciler disabled and names no
+  # identity (no leaves, numeric owners only), which reconciler.nix's own header
+  # states is the one case that needs no nixiam import at all.
   evalShapeDeliveryReconciler =
     extraConfig:
     (import (nixpkgs + "/nixos/lib/eval-config.nix") {
@@ -73,6 +74,7 @@ let
         shapeModule
         deliveryModule
         reconcilerModule
+        shapeConvergeModule
         extraConfig
         bareStubs
       ];
@@ -88,6 +90,40 @@ let
     !(builtins.tryEval (
       builtins.seq (evalShapeDeliveryReconciler extraConfig).system.build.toplevel true
     )).success;
+
+  # One valid class and dataset with convergence enabled; the baseline the
+  # shapeConverge cases vary.
+  shapeConvergeConfig = {
+    nixstorage.shapeConverge.enable = true;
+    nixstorage.shape.classes.media = {
+      recordsize = "1M";
+      compression = "zstd";
+      properties.atime = "off";
+    };
+    nixstorage.shape.datasets."tank/media" = {
+      class = "media";
+      children = "reconcile";
+    };
+  };
+
+  shapeConvergeModelOf =
+    cfg: builtins.fromJSON cfg.environment.etc."nixstorage/shape.json".source.text;
+
+  evalShapeConvergeAlone =
+    extraConfig:
+    (import (nixpkgs + "/nixos/lib/eval-config.nix") {
+      inherit system;
+      modules = [
+        shapeConvergeModule
+        extraConfig
+        bareStubs
+      ];
+    }).config;
+
+  shapeConvergeAloneBuildFails =
+    extraConfig:
+    !(builtins.tryEval (builtins.seq (evalShapeConvergeAlone extraConfig).system.build.toplevel true))
+    .success;
 
   # `evalDisksOnly`: `nixstorage.disks` on its own -- this table has no
   # dependency on shape/delivery/reconciler (see modules/disks.nix's own
@@ -224,6 +260,136 @@ let
     purityResults
     ++ layoutChecks.results
     ++ [
+      # --- nixstorage.shapeConverge: disabled by default emits nothing ---
+      (
+        let
+          disabled = evalShapeDeliveryReconciler { };
+        in
+        check "shape-converge/disabled-by-default-emits-no-units" (
+          !(disabled.systemd.services ? nixstorage-shape-converge)
+          && !(disabled.systemd.timers ? nixstorage-shape-converge)
+          && !(disabled.environment.etc ? "nixstorage/shape.json")
+        ) "expected nixstorage.shapeConverge to emit no service, timer or model when disabled"
+      )
+
+      # --- nixstorage.shapeConverge: valid fixture builds (baseline for the failing cases) ---
+      (check "shape-converge/valid-config-builds-fine" (
+        !(buildFails shapeConvergeConfig)
+      ) "a valid class and dataset with shapeConverge enabled should never fail the build")
+
+      (check "shape-converge/undeclared-class-fails-the-build" (buildFails {
+        nixstorage.shapeConverge.enable = true;
+        nixstorage.shape.datasets."tank/media".class = "undeclared";
+      }) "expected a dataset naming an undeclared class to fail the build, but it succeeded")
+
+      (check "shape-converge/without-shape-module-fails-the-build" (
+        !(shapeConvergeAloneBuildFails { })
+        && shapeConvergeAloneBuildFails { nixstorage.shapeConverge.enable = true; }
+      ) "expected shapeConverge alone to build when disabled and to fail the build when enabled")
+
+      # --- nixstorage.shapeConverge: unit and rendered model ---
+      (
+        let
+          cfg = evalShapeDeliveryReconciler shapeConvergeConfig;
+          svc = cfg.systemd.services.nixstorage-shape-converge;
+        in
+        check "shape-converge/renders-service-and-model" (
+          svc.serviceConfig.Type == "oneshot"
+          && lib.hasSuffix "/bin/nixstorage-shape-converge" svc.serviceConfig.ExecStart
+          && lib.elem cfg.nixstorage.shapeConverge.zfsPackage svc.path
+          && !(cfg.systemd.timers ? nixstorage-shape-converge)
+          &&
+            shapeConvergeModelOf cfg == {
+              datasets."tank/media" = {
+                recordsize = "1M";
+                compression = "zstd";
+                properties.atime = "off";
+                children = "reconcile";
+                prune = false;
+              };
+              unclassed = [ ];
+              prune = [ ];
+            }
+        ) "expected the oneshot, no timer, and the declared values in /etc/nixstorage/shape.json"
+      )
+
+      (
+        let
+          cfg = evalShapeDeliveryReconciler (
+            lib.recursiveUpdate shapeConvergeConfig {
+              nixstorage.shapeConverge = {
+                onCalendar = "daily";
+                dryRun = true;
+              };
+            }
+          );
+        in
+        check "shape-converge/on-calendar-and-dry-run" (
+          cfg.systemd.timers.nixstorage-shape-converge.timerConfig.OnCalendar == "daily"
+          && cfg.systemd.timers.nixstorage-shape-converge.wantedBy == [ "timers.target" ]
+          && lib.hasSuffix " --dry-run" cfg.systemd.services.nixstorage-shape-converge.serviceConfig.ExecStart
+        ) "expected a daily timer and --dry-run on the unit"
+      )
+
+      # --- nixstorage.shapeConverge: the reconciler's prune list, and class = null ---
+      (
+        let
+          model = shapeConvergeModelOf (
+            evalShapeDeliveryReconciler (
+              lib.recursiveUpdate shapeConvergeConfig {
+                nixstorage.shape.datasets = {
+                  "tank/archive" = {
+                    class = "media";
+                    prune = true;
+                  };
+                  "tank/manual".class = null;
+                };
+                nixstorage.reconciler = {
+                  prune = [ "/tank/scratch" ];
+                  ownership."/tank/carved" = {
+                    owner = "0";
+                    group = "0";
+                    mode = "0750";
+                    recurse = true;
+                    reconcile = false;
+                  };
+                };
+              }
+            )
+          );
+        in
+        check "shape-converge/shares-the-prune-list-and-skips-unclassed"
+          (
+            lib.sort lib.lessThan model.prune == [
+              "/tank/archive"
+              "/tank/carved"
+              "/tank/scratch"
+            ]
+            && !(model.datasets ? "tank/manual")
+            && model.unclassed == [ "tank/manual" ]
+          )
+          "expected shape, reconciler and carve-out prune paths in the model, and no class = null dataset to set"
+      )
+
+      # --- nixstorage.shapeConverge: the script only ever lists and sets ---
+      (
+        let
+          text = (evalShapeDeliveryReconciler shapeConvergeConfig).nixstorage.shapeConverge.package.text;
+        in
+        check "shape-converge/script-never-provisions" (
+          lib.hasInfix "zfs set recordsize=" text
+          && lib.hasInfix "is_pruned \"$ds\"" text
+          && lib.hasInfix "is_pruned \"$child\"" text
+          && lib.all (verb: !(lib.hasInfix "zfs ${verb}" text)) [
+            "create"
+            "destroy"
+            "recv"
+            "receive"
+            "set -r"
+          ]
+        ) "expected zfs set behind a prune guard, and no create/destroy/recv or recursive set in the script"
+      )
+
       # --- nixstorage.disks: /dev/sdX is refused, /dev/disk/by-* is fine ------
       (check "disks/raw-devnode-fails-the-build" (disksBuildFails {
         nixstorage.disks.pool0.device = "/dev/sdb";
@@ -790,6 +956,11 @@ in
         ]
       )
     );
+  # the shape convergence script, run for real against a fake `zfs` (see ./shape-converge.nix)
+  shape-converge-runtime = import ./shape-converge.nix {
+    inherit pkgs;
+    evalShape = evalShapeDeliveryReconciler;
+  };
   layout-image-build-proof = layoutChecks.layoutImageBuildProof;
   layout-partuuid-proof = layoutChecks.layoutPartUuidProof;
   layout-verify-detects-drift = layoutChecks.layoutVerifyDriftProof;

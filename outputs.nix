@@ -40,8 +40,8 @@ in
   # are pure schema + assertion, no systemd unit, nothing to "enable" -- import any one on its
   # own to get validated, machine-readable declarations with zero runtime footprint.
   # `reconciler`, `layout`, and `scrub` are the three modules that actually act --
-  # `reconciler` on ownership and top-directory mode only (see README's Status for the one
-  # open gap: nothing yet runs the `zfs set` half `shape.nix`'s own model describes), `layout`
+  # `reconciler` on ownership and top-directory mode only (the `zfs set` half `shape.nix`'s
+  # own model describes is `shapeConverge` below), `layout`
   # on nothing but READING a live device back (see modules/layout.nix's own header for the
   # full safety model -- it never writes to a block device, only ever to a plain file it
   # builds itself), and `scrub` on an idle-/RAM-/temperature-gated btrfs/xfs/zfs scrub
@@ -62,6 +62,11 @@ in
   nixosModules.reconciler = import ./modules/reconciler.nix {
     inherit (nixhost.lib) probeFact collectProbes;
   };
+  # nixstorage.shapeConverge -- runs `zfs set` for the classes and datasets `shape` declares; closed
+  # over `probeFact` like `reconciler`, whose prune list it shares.
+  nixosModules.shapeConverge = import ./modules/shape-converge.nix {
+    inherit (nixhost.lib) probeFact;
+  };
   nixosModules.disks = ./modules/disks.nix;
   nixosModules.layout = ./modules/layout.nix;
   # nixstorage.scrub -- idle-/RAM-/temperature-gated btrfs/xfs/zfs scrub
@@ -80,6 +85,7 @@ in
       self.nixosModules.shape
       self.nixosModules.delivery
       self.nixosModules.reconciler
+      self.nixosModules.shapeConverge
       self.nixosModules.disks
       self.nixosModules.layout
       self.nixosModules.scrub
@@ -100,7 +106,8 @@ in
   # convention nixshare uses for its own equivalent caveat. `scrub` is
   # deliberately NOT among these five -- it drives systemd.timers plus a
   # generated heartbeat script against `/proc/loadavg`/`/proc/meminfo`
-  # directly, with no system-manager equivalent attempted.
+  # directly, with no system-manager equivalent attempted. `shapeConverge` is left out too: it
+  # drives `zfs` against live pools.
   systemManagerModules.shape = ./modules/shape.nix;
   systemManagerModules.delivery = ./modules/delivery.nix;
   # Same closed-over `probeFact`/`collectProbes` as nixosModules.reconciler above -- one
@@ -172,6 +179,7 @@ in
       shapeModule = self.nixosModules.shape;
       deliveryModule = self.nixosModules.delivery;
       reconcilerModule = self.nixosModules.reconciler;
+      shapeConvergeModule = self.nixosModules.shapeConverge;
       disksModule = self.nixosModules.disks;
       layoutModule = self.nixosModules.layout;
       scrubModule = self.nixosModules.scrub;
