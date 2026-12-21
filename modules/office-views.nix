@@ -93,70 +93,67 @@ let
       };
     };
 
-  # The mount helper wrapper. Installed at a stable /etc path even when
-  # no view is declared, so the helper is always present for inspection
-  # or manual use. A mount script is therefore always required (not only
-  # when views are declared): without one the wrapper must fail loudly at
-  # evaluation time instead of rendering an `exec bash "$@"` shell that
-  # would run whatever arguments -- or stdin -- a caller feeds it. The
-  # failure is raised before any runtime input (including the ZFS
-  # userland) is pulled into the wrapper.
-  mountPackage =
-    if cfg.mountScript == null then
-      throw ''
-        nixstorage.officeViews.mountScript must be set: the office-view mount wrapper is always installed at /etc/nixstorage/office-view-mount and needs the caller-supplied mount helper script path. This repo neither builds, fetches, nor vendors the helper -- set nixstorage.officeViews.mountScript to its path.
-      ''
-    else
-      pkgs.writeShellApplication {
-        name = "nixstorage-office-view-mount";
-        runtimeInputs = [
-          cfg.zfsPackage
-          pkgs.coreutils
-          pkgs.gnugrep
-          pkgs.util-linux
-        ];
-        text = ''
-          exec ${lib.getExe pkgs.bash} "${cfg.mountScript}" "$@"
-        '';
-      };
-
-  viewServices = lib.mapAttrs' (
-    name: view:
-    lib.nameValuePair "nixstorage-office-view-${name}" {
-      description = "ID-mapped ${name} view of human-owned data";
-      wantedBy = [
-        "multi-user.target"
-        "k3s.service"
+  # The mount helper wrapper. Built (and installed at a stable /etc
+  # path) only when `mountScript` is set: a host that imports the
+  # default module set without setting it stays inert and never pulls
+  # the ZFS userland in. When views are declared the assertions below
+  # require `mountScript`, so the wrapper is never rendered as an
+  # `exec bash "$@"` shell that would run whatever arguments -- or
+  # stdin -- a caller feeds it.
+  mountPackage = lib.optionalAttrs (cfg.mountScript != null) (
+    pkgs.writeShellApplication {
+      name = "nixstorage-office-view-mount";
+      runtimeInputs = [
+        cfg.zfsPackage
+        pkgs.coreutils
+        pkgs.gnugrep
+        pkgs.util-linux
       ];
-      before = [ "k3s.service" ];
-      requires = [ "zfs-mount.service" ];
-      after = [ "zfs-mount.service" ];
-      serviceConfig = {
-        Type = "oneshot";
-        RemainAfterExit = true;
-        TimeoutStartSec = 30;
-        TimeoutStopSec = 30;
-        ExecStart = "${mountPackage}/bin/nixstorage-office-view-mount ${
-          lib.escapeShellArgs [
-            "up"
-            view.dataset
-            view.source
-            view.target
-            (toString view.diskUid)
-            (toString view.diskGid)
-            (toString view.viewUid)
-            (toString view.viewGid)
-          ]
-        }";
-        ExecStop = "${mountPackage}/bin/nixstorage-office-view-mount ${
-          lib.escapeShellArgs [
-            "down"
-            view.target
-          ]
-        }";
-      };
+      text = ''
+        exec ${lib.getExe pkgs.bash} ${lib.escapeShellArg cfg.mountScript} "$@"
+      '';
     }
-  ) cfg.views;
+  );
+
+  viewServices = lib.optionalAttrs (cfg.mountScript != null) (
+    lib.mapAttrs' (
+      name: view:
+      lib.nameValuePair "nixstorage-office-view-${name}" {
+        description = "ID-mapped ${name} view of human-owned data";
+        wantedBy = [
+          "multi-user.target"
+          "k3s.service"
+        ];
+        before = [ "k3s.service" ];
+        requires = [ "zfs-mount.service" ];
+        after = [ "zfs-mount.service" ];
+        serviceConfig = {
+          Type = "oneshot";
+          RemainAfterExit = true;
+          TimeoutStartSec = 30;
+          TimeoutStopSec = 30;
+          ExecStart = "${mountPackage}/bin/nixstorage-office-view-mount ${
+            lib.escapeShellArgs [
+              "up"
+              view.dataset
+              view.source
+              view.target
+              (toString view.diskUid)
+              (toString view.diskGid)
+              (toString view.viewUid)
+              (toString view.viewGid)
+            ]
+          }";
+          ExecStop = "${mountPackage}/bin/nixstorage-office-view-mount ${
+            lib.escapeShellArgs [
+              "down"
+              view.target
+            ]
+          }";
+        };
+      }
+    ) cfg.views
+  );
 
   viewTargets = lib.mapAttrsToList (_: view: view.target) cfg.views;
 in
@@ -188,12 +185,13 @@ in
       description = ''
         Path to the caller-supplied mount helper script that the
         wrapper invokes with `up`/`down` and the view's dataset, source,
-        target and disk/view identities. Always required: the wrapper is
-        installed at /etc/nixstorage/office-view-mount even when no view
-        is declared, and evaluating the module without a mount script
-        fails instead of pulling the wrapper's runtime inputs (including
-        `zfsPackage`) onto hosts that may not need them. This repo
-        neither builds nor vendors the helper.
+        target and disk/view identities. Required when views are
+        declared (enforced by assertion); when it is set -- even with
+        no views -- the wrapper is installed at
+        /etc/nixstorage/office-view-mount. When it is not set the
+        module is inert: no etc entry and no pull-in of the wrapper's
+        runtime inputs (including `zfsPackage`). This repo neither
+        builds nor vendors the helper.
       '';
     };
 
@@ -221,12 +219,17 @@ in
       }
     ];
 
-    # Always installed, even with no views declared, so the helper sits
-    # at a stable path for inspection or manual use. The source is the
-    # wrapper's executable file, not its package directory: callers exec
-    # /etc/nixstorage/office-view-mount directly, and a directory there
-    # would break them (the executable lives at bin/ inside the package).
-    environment.etc."nixstorage/office-view-mount".source = lib.getExe mountPackage;
+    # Installed when `mountScript` is set -- even with no views
+    # declared, so the helper sits at a stable path for inspection or
+    # manual use. The source is the wrapper's executable file, not its
+    # package directory: callers exec /etc/nixstorage/office-view-mount
+    # directly, and a directory there would break them (the executable
+    # lives at bin/ inside the package). Gating on `mountScript` keeps
+    # `nixosModules.default` inert (no /etc entry, no ZFS pull-in) for
+    # hosts that never set it.
+    environment.etc."nixstorage/office-view-mount" = mkIf (cfg.mountScript != null) {
+      source = lib.getExe mountPackage;
+    };
 
     systemd.services = mkIf (cfg.views != { }) viewServices;
   };

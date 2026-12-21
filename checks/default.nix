@@ -216,6 +216,18 @@ let
     !(builtins.tryEval (builtins.seq (evalOfficeViewsOnly extraConfig).system.build.toplevel true))
     .success;
 
+  # The published default module set, exactly as a caller importing
+  # `nixosModules.default` sees it -- used to prove that set stays inert
+  # (and evaluates) when the caller never sets `officeViews.mountScript`.
+  evalDefaultOnly =
+    (import (nixpkgs + "/nixos/lib/eval-config.nix") {
+      inherit system;
+      modules = [
+        self.nixosModules.default
+        bareStubs
+      ];
+    }).config;
+
   stubOfficeViewMountScript = pkgs.writeScript "stub-office-view-mount.sh" "#!/bin/sh\nexit 0\n";
 
   officeViewFixture = {
@@ -698,17 +710,63 @@ let
         ) "expected no views to install only the etc executable entry and zero view units"
       )
 
-      # --- nixstorage.officeViews: no mount script at all fails the build ---
-      # The wrapper is always installed at /etc, so a missing mountScript must
-      # fail evaluation even with no views -- never render an `exec bash "$@"`
-      # shell, and never pull the ZFS userland onto a host that did not ask.
-      # Forcing the etc source is what surfaces this: forcing the toplevel
-      # alone does not evaluate the wrapper derivation.
-      (check "office-views/no-mount-script-fails-the-build" (
-        !(builtins.tryEval (
-          builtins.seq (evalOfficeViewsOnly { }).environment.etc."nixstorage/office-view-mount".source true
-        )).success
-      ) "expected officeViews without a mountScript to fail evaluating the etc entry, but it succeeded")
+      # --- nixstorage.officeViews: no mount script, no views -> inert ---
+      # With `mountScript` unset the module renders nothing: no /etc entry,
+      # no view units, and `system.build.toplevel` evaluates cleanly. This
+      # is the `nixosModules.default` contract -- a caller importing the
+      # default set without setting `mountScript` must not break (the
+      # wrapper is only built, and ZFS only pulled in, once a caller sets
+      # `mountScript`). Proven twice: on the officeViews module alone,
+      # and on the published default module set itself, forcing
+      # `system.build.toplevel.drvPath`.
+      (
+        let
+          cfg = evalOfficeViewsOnly { };
+          viewUnitNames = lib.filter (name: lib.hasPrefix "nixstorage-office-view-" name) (
+            lib.attrNames cfg.systemd.services
+          );
+          toplevel = builtins.tryEval (builtins.seq cfg.system.build.toplevel true);
+        in
+        check "office-views/no-mount-script-no-views-is-inert"
+          (
+            !(cfg.environment.etc ? "nixstorage/office-view-mount")
+            && viewUnitNames == [ ]
+            && !(cfg.systemd.services ? k3s)
+            && toplevel.success
+          )
+          "expected officeViews without a mountScript and no views to be inert (no etc entry, no view units, toplevel evaluates)"
+      )
+
+      # --- nixosModules.default: no mountScript -> toplevel drvPath evaluates ---
+      (
+        let
+          cfg = evalDefaultOnly;
+          viewUnitNames = lib.filter (name: lib.hasPrefix "nixstorage-office-view-" name) (
+            lib.attrNames cfg.systemd.services
+          );
+          drvPath = builtins.tryEval (
+            builtins.seq cfg.system.build.toplevel.drvPath cfg.system.build.toplevel.drvPath
+          );
+        in
+        check "office-views/default-without-mount-script-evaluates"
+          (drvPath.success && !(cfg.environment.etc ? "nixstorage/office-view-mount") && viewUnitNames == [ ])
+          "expected nixosModules.default without a mountScript to evaluate system.build.toplevel.drvPath cleanly, with no etc entry and no view units"
+      )
+
+      # --- nixstorage.officeViews: no mount script fails with views ---
+      # Declaring a view without a mount script must fail the build (the
+      # assertion), never render an `exec bash "$@"` shell.
+      (check "office-views/no-mount-script-fails-the-build" (officeViewsBuildFails {
+        nixstorage.officeViews.views.app = {
+          dataset = "tank/app";
+          source = "/tank/app/data";
+          target = "/run/views/app";
+          diskUid = 1000;
+          diskGid = 1000;
+          viewUid = 2000;
+          viewGid = 2000;
+        };
+      }) "expected a view declared without mountScript to fail the build, but it succeeded")
 
       # --- nixstorage.officeViews: one neutral view renders the exact service ---
       (

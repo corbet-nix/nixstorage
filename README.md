@@ -33,8 +33,9 @@ backup, boot, and filesystem tooling belong to other members of the family.
 is the switch, and the module only validates data. `reconciler`,
 `shapeConverge`, `layout`, `scrub`, `csrm`, and `drbdInit` each carry their
 own `enable` because they render units or perform work. `officeViews` has
-no `enable` either: it is inert with no views except for the installed
-mount-helper wrapper, which always needs `mountScript` set.
+no `enable` either: it is completely inert when `mountScript` is not set,
+and installs the mount-helper wrapper at `/etc/nixstorage/office-view-mount`
+plus one oneshot service per view when `mountScript` is set.
 
 An office view is a bind mount that presents human-owned data at a target
 path under different numeric identities: the data on disk keeps its own
@@ -486,6 +487,7 @@ Pre-alpha. All eleven modules are present and checked in.
 - `scrub` schedules real btrfs/xfs/zfs scrub work.
 - `csrm` defines dry-run collection units and timers.
 - `drbdInit` defines `drbd-init` node initialisation and role-labelling units.
+- `officeViews` establishes ID-mapped views of human-owned data through a caller-supplied mount helper.
 
 ## Related projects
 
