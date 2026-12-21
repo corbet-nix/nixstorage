@@ -95,20 +95,30 @@ let
 
   # The mount helper wrapper. Installed at a stable /etc path even when
   # no view is declared, so the helper is always present for inspection
-  # or manual use; when no mount script is supplied and no view needs
-  # it, the wrapper carries no script path.
-  mountPackage = pkgs.writeShellApplication {
-    name = "nixstorage-office-view-mount";
-    runtimeInputs = [
-      cfg.zfsPackage
-      pkgs.coreutils
-      pkgs.gnugrep
-      pkgs.util-linux
-    ];
-    text = ''
-      exec ${lib.getExe pkgs.bash} ${if cfg.mountScript == null then "" else "${cfg.mountScript}"} "$@"
-    '';
-  };
+  # or manual use. A mount script is therefore always required (not only
+  # when views are declared): without one the wrapper must fail loudly at
+  # evaluation time instead of rendering an `exec bash "$@"` shell that
+  # would run whatever arguments -- or stdin -- a caller feeds it. The
+  # failure is raised before any runtime input (including the ZFS
+  # userland) is pulled into the wrapper.
+  mountPackage =
+    if cfg.mountScript == null then
+      throw ''
+        nixstorage.officeViews.mountScript must be set: the office-view mount wrapper is always installed at /etc/nixstorage/office-view-mount and needs the caller-supplied mount helper script path. This repo neither builds, fetches, nor vendors the helper -- set nixstorage.officeViews.mountScript to its path.
+      ''
+    else
+      pkgs.writeShellApplication {
+        name = "nixstorage-office-view-mount";
+        runtimeInputs = [
+          cfg.zfsPackage
+          pkgs.coreutils
+          pkgs.gnugrep
+          pkgs.util-linux
+        ];
+        text = ''
+          exec ${lib.getExe pkgs.bash} "${cfg.mountScript}" "$@"
+        '';
+      };
 
   viewServices = lib.mapAttrs' (
     name: view:
@@ -178,8 +188,12 @@ in
       description = ''
         Path to the caller-supplied mount helper script that the
         wrapper invokes with `up`/`down` and the view's dataset, source,
-        target and disk/view identities. Required when any view is
-        declared; this repo neither builds nor vendors the helper.
+        target and disk/view identities. Always required: the wrapper is
+        installed at /etc/nixstorage/office-view-mount even when no view
+        is declared, and evaluating the module without a mount script
+        fails instead of pulling the wrapper's runtime inputs (including
+        `zfsPackage`) onto hosts that may not need them. This repo
+        neither builds nor vendors the helper.
       '';
     };
 
@@ -208,8 +222,11 @@ in
     ];
 
     # Always installed, even with no views declared, so the helper sits
-    # at a stable path for inspection or manual use.
-    environment.etc."nixstorage/office-view-mount".source = mountPackage;
+    # at a stable path for inspection or manual use. The source is the
+    # wrapper's executable file, not its package directory: callers exec
+    # /etc/nixstorage/office-view-mount directly, and a directory there
+    # would break them (the executable lives at bin/ inside the package).
+    environment.etc."nixstorage/office-view-mount".source = lib.getExe mountPackage;
 
     systemd.services = mkIf (cfg.views != { }) viewServices;
   };

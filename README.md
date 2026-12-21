@@ -30,10 +30,11 @@ backup, boot, and filesystem tooling belong to other members of the family.
 | `modules/office-views.nix` | `nixstorage.officeViews` | Establishes ID-mapped bind-mount views of human-owned data at declared targets, through a caller-supplied mount helper script. | Yes: one oneshot per view. |
 
 `shape`, `delivery`, and `disks` have no `enable` option: importing the file
-is the switch, and the module only validates data. `reconciler`, `layout`,
-`scrub`, `csrm`, and `drbdInit` each carry their own `enable` because they
-render units or perform work. `officeViews` has no `enable` either: it is
-inert with no views except for the installed mount-helper wrapper.
+is the switch, and the module only validates data. `reconciler`,
+`shapeConverge`, `layout`, `scrub`, `csrm`, and `drbdInit` each carry their
+own `enable` because they render units or perform work. `officeViews` has
+no `enable` either: it is inert with no views except for the installed
+mount-helper wrapper, which always needs `mountScript` set.
 
 An office view is a bind mount that presents human-owned data at a target
 path under different numeric identities: the data on disk keeps its own
@@ -50,6 +51,7 @@ own identity source.
 | Output | Contents |
 |---|---|
 | `nixosModules.shape` | `modules/shape.nix` |
+| `nixosModules.shapeConverge` | `modules/shape-converge.nix`, with `nixhost.lib.probeFact` closed over |
 | `nixosModules.delivery` | `modules/delivery.nix` |
 | `nixosModules.reconciler` | `modules/reconciler.nix`, with `nixhost.lib.probeFact`/`collectProbes` closed over |
 | `nixosModules.disks` | `modules/disks.nix` |
@@ -59,9 +61,9 @@ own identity source.
 | `nixosModules.zpoolScrubHealth` | `modules/zpool-scrub-health.nix` |
 | `nixosModules.drbdInit` | `modules/drbd-init.nix` |
 | `nixosModules.officeViews` | `modules/office-views.nix` |
-| `nixosModules.default` | Imports all ten NixOS modules above |
+| `nixosModules.default` | Imports all eleven NixOS modules above |
 | `systemManagerModules.shape`, `.delivery`, `.reconciler`, `.disks`, `.layout` | The same five modules on system-manager's option surface |
-| `systemManagerModules.default` | Imports the five system-manager modules above (`scrub`, `csrm`, `zpoolScrubHealth`, `drbdInit`, and `officeViews` are NixOS-only) |
+| `systemManagerModules.default` | Imports the five system-manager modules above (`shapeConverge`, `scrub`, `csrm`, `zpoolScrubHealth`, `drbdInit`, and `officeViews` are NixOS-only) |
 | `overlays.drbd` | `overlays/drbd.nix`: `drbd-reactor` and the two nixpkgs fixes the DRBD platform needs (`drbd` with the host keyutils library, `coccinelle` without its broken pcre input) |
 | `packages.<system>.drbd-reactor` | `pkgs/drbd-reactor.nix`: LINBIT's DRBD event daemon with the promoter plugin, the static release of the `ck8s` repository (upstream tag plus our patches), fetched by version and checksum |
 | `lib.partitionRoles` | The fixed partition-role catalogue (`esp`, `raw`, `luks`) |
@@ -95,7 +97,7 @@ own identity source.
 }
 ```
 
-`nixosModules.default` composes all ten modules. To use only one concern,
+`nixosModules.default` composes all eleven modules. To use only one concern,
 import the specific output (`nixosModules.shape`, `nixosModules.layout`, and
 so on) instead. `nixosModules.reconciler` reads `nixiam.posix.*`
 defensively, but any declared leaf must name an identity, so a host that
@@ -437,8 +439,9 @@ direction:
 - It does not generate key material. The `luks` role is sized and typed, but
   `cryptsetup luksFormat` is left to a human on the real host.
 - It does not create datasets or missing directories. The reconciler skips a
-  declared path that is absent on disk, and no module currently applies
-  `nixstorage.shape`'s `recordsize`/`compression` model.
+  declared path that is absent on disk, and `nixstorage.shapeConverge` only
+  sets properties (`recordsize`, `compression`, and class extras) on datasets
+  that already exist -- it never creates one.
 
 ## Repository layout
 
@@ -474,9 +477,10 @@ direction:
 
 ## Status
 
-Pre-alpha. All ten modules are present and checked in.
+Pre-alpha. All eleven modules are present and checked in.
 
 - `shape`, `delivery`, and `disks` are pure schema plus assertions.
+- `shapeConverge` runs `zfs set` for the declared recordsize/compression model.
 - `reconciler` performs real ownership and top-directory-mode reconciliation.
 - `layout` builds real image files and ships a read-only verify pass.
 - `scrub` schedules real btrfs/xfs/zfs scrub work.

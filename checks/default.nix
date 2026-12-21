@@ -666,17 +666,49 @@ let
         };
       }) "expected nixstorage.drbdInit with an invalid resource name to fail the build, but it succeeded")
 
-      # --- nixstorage.officeViews: no views -> only the etc entry, no services ---
+      # --- nixstorage.officeViews: baseline -- the one-view fixture builds ---
+      # Every negative office-views check below asserts a build *fails*, and a
+      # config that always fails would pass all of them vacuously. This
+      # baseline makes the fixture's success explicit, so a regression that
+      # breaks the module outright is caught here rather than hiding behind
+      # the negative checks.
+      (check "office-views/one-view-fixture-builds" (
+        !(officeViewsBuildFails officeViewFixture)
+      ) "expected the one-view office-views fixture to build, but it failed")
+
+      # --- nixstorage.officeViews: no views (mount script set) -> only the etc entry, no services ---
       (
         let
-          cfg = evalOfficeViewsOnly { };
+          cfg = evalOfficeViewsOnly {
+            nixstorage.officeViews.mountScript = stubOfficeViewMountScript;
+          };
+          viewUnitNames = lib.filter (name: lib.hasPrefix "nixstorage-office-view-" name) (
+            lib.attrNames cfg.systemd.services
+          );
         in
         check "office-views/no-views-only-etc" (
           cfg.environment.etc ? "nixstorage/office-view-mount"
-          && !(cfg.systemd.services ? "nixstorage-office-view-app")
+          && lib.hasSuffix "/bin/nixstorage-office-view-mount" (
+            builtins.unsafeDiscardStringContext (
+              toString cfg.environment.etc."nixstorage/office-view-mount".source
+            )
+          )
+          && viewUnitNames == [ ]
           && !(cfg.systemd.services ? k3s)
-        ) "expected no views to install only the etc entry and no view services"
+        ) "expected no views to install only the etc executable entry and zero view units"
       )
+
+      # --- nixstorage.officeViews: no mount script at all fails the build ---
+      # The wrapper is always installed at /etc, so a missing mountScript must
+      # fail evaluation even with no views -- never render an `exec bash "$@"`
+      # shell, and never pull the ZFS userland onto a host that did not ask.
+      # Forcing the etc source is what surfaces this: forcing the toplevel
+      # alone does not evaluate the wrapper derivation.
+      (check "office-views/no-mount-script-fails-the-build" (
+        !(builtins.tryEval (
+          builtins.seq (evalOfficeViewsOnly { }).environment.etc."nixstorage/office-view-mount".source true
+        )).success
+      ) "expected officeViews without a mountScript to fail evaluating the etc entry, but it succeeded")
 
       # --- nixstorage.officeViews: one neutral view renders the exact service ---
       (
@@ -717,8 +749,17 @@ let
           && lib.hasInfix expectedUp svc.serviceConfig.ExecStart
           && lib.hasInfix expectedDown svc.serviceConfig.ExecStop
           && cfg.environment.etc ? "nixstorage/office-view-mount"
+          && lib.hasSuffix "/bin/nixstorage-office-view-mount" (
+            builtins.unsafeDiscardStringContext (
+              toString cfg.environment.etc."nixstorage/office-view-mount".source
+            )
+          )
+          && lib.hasPrefix "/nix/store/" (builtins.unsafeDiscardStringContext svc.serviceConfig.ExecStart)
+          && lib.hasInfix "/bin/nixstorage-office-view-mount " (
+            builtins.unsafeDiscardStringContext svc.serviceConfig.ExecStart
+          )
           && !(cfg.systemd.services ? k3s)
-        ) "expected the exact office-view service fields and no k3s.service definition"
+        ) "expected the exact office-view service fields, the etc executable, and no k3s.service definition"
       )
 
       # --- nixstorage.officeViews: duplicate target fails build ---
