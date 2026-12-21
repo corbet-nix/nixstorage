@@ -44,6 +44,7 @@
   scrubModule,
   csrmModule,
   zpoolScrubHealthModule,
+  drbdInitModule,
 }:
 
 let
@@ -143,6 +144,37 @@ let
     .success;
 
   stubScrubHealthScript = pkgs.writeScript "stub-scrub-health.sh" "#!/bin/sh\nexit 0\n";
+
+  evalDrbdInitOnly =
+    extraConfig:
+    (import (nixpkgs + "/nixos/lib/eval-config.nix") {
+      inherit system;
+      modules = [
+        drbdInitModule
+        extraConfig
+        bareStubs
+      ];
+    }).config;
+
+  drbdInitBuildFails =
+    extraConfig:
+    !(builtins.tryEval (builtins.seq (evalDrbdInitOnly extraConfig).system.build.toplevel true))
+    .success;
+
+  stubDrbdInitPackage = pkgs.writeShellScriptBin "drbd-init" "exit 0";
+
+  stubDrbdInitConfig = {
+    nixstorage.drbdInit = {
+      enable = true;
+      package = stubDrbdInitPackage;
+      nodeName = "node-0";
+      domain = "drbd.example";
+      resources = [ "app-a" ];
+      drbdPackage = pkgs.hello;
+      drbdReactorPackage = pkgs.hello;
+      k3sPackage = pkgs.hello;
+    };
+  };
 
   check = name: ok: detail: { inherit name ok detail; };
 
@@ -370,6 +402,80 @@ let
           };
         }
       ) "expected nixstorage.zpoolScrubHealth with cycleMaxDays = 0 to fail the build, but it succeeded")
+
+      # --- nixstorage.drbdInit: disabled by default emits no units ---
+      (
+        let
+          disabled = evalDrbdInitOnly { };
+        in
+        check "drbd-init/disabled-by-default-emits-no-units" (
+          !(disabled.systemd.services ? drbd-maintenance)
+          && !(disabled.systemd.services ? "drbd-promote@")
+          && !(disabled.systemd.services ? drbd-heal-safety)
+        ) "expected nixstorage.drbdInit to emit no units when disabled"
+      )
+
+      # --- nixstorage.drbdInit: empty resources fails build ---
+      (check "drbd-init/empty-resources-fails-the-build" (drbdInitBuildFails {
+        nixstorage.drbdInit = {
+          enable = true;
+          package = stubDrbdInitPackage;
+          nodeName = "node-0";
+          domain = "drbd.example";
+          resources = [ ];
+        };
+      }) "expected nixstorage.drbdInit with empty resources to fail the build, but it succeeded")
+
+      # --- nixstorage.drbdInit: empty nodeName fails build ---
+      (check "drbd-init/empty-node-name-fails-the-build" (drbdInitBuildFails {
+        nixstorage.drbdInit = {
+          enable = true;
+          package = stubDrbdInitPackage;
+          nodeName = "";
+          domain = "drbd.example";
+          resources = [ "app-a" ];
+        };
+      }) "expected nixstorage.drbdInit with empty nodeName to fail the build, but it succeeded")
+
+      # --- nixstorage.drbdInit: empty domain fails build ---
+      (check "drbd-init/empty-domain-fails-the-build" (drbdInitBuildFails {
+        nixstorage.drbdInit = {
+          enable = true;
+          package = stubDrbdInitPackage;
+          nodeName = "node-0";
+          domain = "";
+          resources = [ "app-a" ];
+        };
+      }) "expected nixstorage.drbdInit with empty domain to fail the build, but it succeeded")
+
+      # --- nixstorage.drbdInit: over-long resource name fails build ---
+      (check "drbd-init/overlong-resource-fails-the-build"
+        (drbdInitBuildFails {
+          nixstorage.drbdInit = {
+            enable = true;
+            package = stubDrbdInitPackage;
+            nodeName = "node-0";
+            domain = "drbd.example";
+            resources = [ "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" ];
+          };
+        })
+        "expected nixstorage.drbdInit with a resource name over 54 characters to fail the build, but it succeeded"
+      )
+
+      # --- nixstorage.drbdInit: prefers outside resources fails build ---
+      (check "drbd-init/undeclared-prefers-fails-the-build"
+        (drbdInitBuildFails {
+          nixstorage.drbdInit = {
+            enable = true;
+            package = stubDrbdInitPackage;
+            nodeName = "node-0";
+            domain = "drbd.example";
+            resources = [ "app-a" ];
+            prefers = [ "app-missing" ];
+          };
+        })
+        "expected nixstorage.drbdInit with prefers listing an undeclared resource to fail the build, but it succeeded"
+      )
     ];
 
   failed = builtins.filter (r: !r.ok) results;
@@ -510,6 +616,154 @@ in
     in
     assert lib.assertMsg ok "nixstorage.zpoolScrubHealth did not render the expected service and timer";
     pkgs.writeText "zpool-scrub-health-renders" "ok";
+  # drbdInit renders every drbd-init-driven unit with its exact subcommands and
+  # switch-safety settings (eval-time proof; nothing heavy is built)
+  drbd-init-renders =
+    let
+      cfg = evalDrbdInitOnly {
+        nixstorage.drbdInit = {
+          enable = true;
+          package = stubDrbdInitPackage;
+          nodeName = "node-0";
+          domain = "drbd.example";
+          resources = [
+            "app-a"
+            "app-b"
+          ];
+          prefers = [ "app-a" ];
+          drbdPackage = pkgs.hello;
+          drbdReactorPackage = pkgs.hello;
+          k3sPackage = pkgs.hello;
+        };
+      };
+      bin = "${stubDrbdInitPackage}/bin/drbd-init";
+      svc = cfg.systemd.services;
+      tmr = cfg.systemd.timers;
+      ok =
+        # per-resource units for app-a
+        (svc ? drbd-md-app-a)
+        && (svc ? drbd-init-app-a)
+        && (svc ? drbd-verify-app-a)
+        && (svc ? drbd-role-app-a)
+        && (svc ? drbd-heal-app-a)
+        && (svc ? drbd-md-app-b)
+        && (tmr ? drbd-verify-app-a)
+        && (tmr ? drbd-verify-app-b)
+        # exact drbd-init subcommands
+        && lib.hasInfix " md app-a" svc.drbd-md-app-a.serviceConfig.ExecStart
+        && lib.hasInfix " app-a --node node-0" svc.drbd-init-app-a.serviceConfig.ExecStart
+        && lib.hasInfix " verify app-a --node node-0" svc.drbd-verify-app-a.serviceConfig.ExecStart
+        && lib.hasInfix " role-guard app-a" svc.drbd-role-app-a.serviceConfig.ExecStartPre
+        && lib.hasInfix " role-up app-a" svc.drbd-role-app-a.serviceConfig.ExecStart
+        && lib.hasInfix "heal-demote app-a" (
+          lib.concatStringsSep " " (lib.toList svc.drbd-heal-app-a.serviceConfig.ExecStart)
+        )
+        && lib.hasInfix " role-reconcile app-a" (
+          lib.concatStringsSep " " (lib.toList svc.drbd-heal-app-a.serviceConfig.ExecStart)
+        )
+        && lib.hasInfix "role-reconcile app-a" (
+          lib.concatStringsSep " " (lib.toList svc.drbd-reconcile-labels.serviceConfig.ExecStart)
+        )
+        && lib.hasInfix "role-reconcile app-b" (
+          lib.concatStringsSep " " (lib.toList svc.drbd-reconcile-labels.serviceConfig.ExecStart)
+        )
+        && lib.hasInfix "maintenance --node node-0" svc.drbd-maintenance.serviceConfig.ExecStart
+        && lib.hasInfix "--resources app-a,app-b" svc.drbd-maintenance.serviceConfig.ExecStart
+        && lib.hasInfix "--prefers app-a" svc.drbd-maintenance.serviceConfig.ExecStart
+        && lib.hasInfix " heal-demote app-a" (
+          lib.concatStringsSep " " (lib.toList svc.drbd-heal-app-a.serviceConfig.ExecStart)
+        )
+        && lib.hasInfix " promote %I" svc."drbd-promote@".serviceConfig.ExecStart
+        &&
+          lib.hasInfix "promote-refused drbd-promote@%i.service"
+            svc."drbd-promote-refused@".serviceConfig.ExecStart
+        && lib.hasInfix "drbd-heal-app-a.service" svc.drbd-heal-safety.serviceConfig.ExecStart
+        && lib.hasInfix "drbd-heal-app-b.service" svc.drbd-heal-safety.serviceConfig.ExecStart
+        && lib.hasInfix "drbd-reconcile-labels.service" svc.drbd-node-watch.script
+        # environment and selectors
+        && svc.drbd-role-app-a.environment.DRBD_DOMAIN == "drbd.example"
+        && svc.drbd-role-app-a.environment.NODE == "node-0"
+        && svc.drbd-heal-app-a.environment.DRBD_DOMAIN == "drbd.example"
+        && svc.drbd-reconcile-labels.environment.DRBD_DOMAIN == "drbd.example"
+        && svc."drbd-promote@".environment.DRBD_NO_PROMOTE_FLAG == "/run/drbd-no-promote"
+        && lib.hasInfix "drbd.example/resource=app-a" (
+          lib.concatStringsSep " " (lib.toList svc.drbd-role-app-a.serviceConfig.ExecStop)
+        )
+        && lib.hasInfix "spec.nodeName=node-0" (
+          lib.concatStringsSep " " (lib.toList svc.drbd-role-app-a.serviceConfig.ExecStop)
+        )
+        # types and switch-safety invariants
+        && svc.drbd-md-app-a.serviceConfig.Type == "oneshot"
+        && svc.drbd-md-app-a.serviceConfig.RemainAfterExit == true
+        && svc.drbd-md-app-a.restartIfChanged == false
+        && svc.drbd-md-app-a.stopIfChanged == false
+        && svc.drbd-md-app-a.serviceConfig.KeyringMode == "shared"
+        && svc.drbd-init-app-a.serviceConfig.Type == "simple"
+        && svc.drbd-init-app-a.serviceConfig.Restart == "no"
+        && svc.drbd-verify-app-a.serviceConfig.Type == "oneshot"
+        && svc.drbd-verify-app-a.restartIfChanged == false
+        && svc.drbd-verify-app-a.serviceConfig.KeyringMode == "shared"
+        && svc.drbd-verify-app-a.serviceConfig.TimeoutStartSec == "3h"
+        && tmr.drbd-verify-app-a.timerConfig.OnBootSec == "15min"
+        && tmr.drbd-verify-app-a.timerConfig.OnCalendar == "Sun *-*-* 03:00:00"
+        && tmr.drbd-verify-app-a.timerConfig.RandomizedDelaySec == "30min"
+        && tmr.drbd-verify-app-a.timerConfig.Persistent == false
+        && svc.drbd-role-app-a.serviceConfig.Type == "oneshot"
+        && svc.drbd-role-app-a.serviceConfig.RemainAfterExit == true
+        && svc.drbd-role-app-a.restartIfChanged == false
+        && svc.drbd-role-app-a.stopIfChanged == false
+        && svc.drbd-role-app-a.serviceConfig.TimeoutStopSec == "180s"
+        && svc.drbd-heal-app-a.serviceConfig.Type == "oneshot"
+        && svc.drbd-heal-app-a.serviceConfig.KeyringMode == "shared"
+        && svc.drbd-reconcile-labels.serviceConfig.Type == "oneshot"
+        && svc.drbd-node-watch.serviceConfig.Type == "simple"
+        && svc.drbd-node-watch.serviceConfig.Restart == "always"
+        && svc.drbd-node-watch.serviceConfig.RestartSec == "30s"
+        && svc.drbd-maintenance.serviceConfig.Restart == "always"
+        && svc.drbd-maintenance.serviceConfig.RestartSec == "5s"
+        && svc."drbd-promote@".restartIfChanged == false
+        && svc."drbd-promote@".stopIfChanged == false
+        && svc."drbd-promote@".unitConfig.CollectMode == "inactive-or-failed"
+        && svc."drbd-promote@".unitConfig.OnFailure == "drbd-promote-refused@%i.service"
+        && svc."drbd-promote@".partOf == [ "drbd-services@%i.target" ]
+        && svc."drbd-promote-refused@".serviceConfig.Type == "oneshot"
+        && tmr.drbd-heal-safety.timerConfig.OnBootSec == "90s"
+        && tmr.drbd-heal-safety.timerConfig.OnUnitActiveSec == "1h"
+        && tmr.drbd-heal-safety.timerConfig.AccuracySec == "1min"
+        # ordering and wantedBy
+        &&
+          svc.drbd-md-app-a.before == [
+            "drbd.service"
+            "drbd-heal-app-a.service"
+          ]
+        &&
+          svc.drbd-md-app-a.wantedBy == [
+            "drbd.service"
+            "multi-user.target"
+          ]
+        &&
+          svc.drbd-md-app-a.after == [
+            "drbd-module.service"
+            "drbd-tls-keys.service"
+          ]
+        && svc.drbd-maintenance.wantedBy == [ "multi-user.target" ]
+        &&
+          svc.drbd-maintenance.after == [
+            "k3s.service"
+            "drbd-reactor.service"
+          ]
+        && svc.drbd-node-watch.wantedBy == [ "multi-user.target" ]
+        && svc.drbd-node-watch.after == [ "k3s.service" ]
+        # target and tmpfiles
+        && cfg.systemd.targets."drbd-services@".unitConfig.X-OnlyManualStart == true
+        && cfg.systemd.targets."drbd-services@".unitConfig.BindsTo == "drbd-promote@%i.service"
+        && lib.any (r: lib.hasInfix "f! /run/drbd-no-promote" r) cfg.systemd.tmpfiles.rules
+        && lib.any (r: lib.hasPrefix "d /var/lib/drbd" r) cfg.systemd.tmpfiles.rules
+        # binary is the stub package's drbd-init, nothing copied
+        && lib.hasPrefix bin svc.drbd-md-app-a.serviceConfig.ExecStart;
+    in
+    assert lib.assertMsg ok "nixstorage.drbdInit did not render the expected drbd-init units";
+    pkgs.writeText "drbd-init-renders" "ok";
   # the DRBD overlay evaluates and carries both fixes: drbd has the host keyutils, coccinelle no broken pcre input (eval-time proof; nothing is built)
   drbd-overlay =
     let
