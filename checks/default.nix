@@ -306,6 +306,7 @@ let
   results =
     purityResults
     ++ layoutChecks.results
+    ++ import ./rights.nix { inherit lib check; }
     ++ [
       # --- nixstorage.shapeConverge: disabled by default emits nothing ---
       (

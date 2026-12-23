@@ -142,6 +142,10 @@ in
   # exposes `lib.catalogue`.
   lib.partitionRoles = import ./lib/partition-roles.nix { };
 
+  # Identity table and placement rows -> "uid:gid:mode" per path and office-view rows. Pure; see
+  # lib/rights.nix.
+  lib.rights = import ./lib/rights.nix { inherit lib; };
+
   # The image builder itself, exposed standalone for anyone who wants a
   # `nixstorage.layout.images.<name>`-shaped derivation without going
   # through the NixOS/system-manager module system at all -- e.g. a

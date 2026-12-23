@@ -12,12 +12,9 @@
 with lib;
 
 let
-  # Mirrors nixiam.posix's own private `resolvedGid` (modules/posix.nix):
-  # an unset `gid` is a User Private Group, numerically equal to `uid`.
-  # Duplicated here rather than imported because it's three lines of pure
-  # arithmetic on a value this module already has in hand -- not worth a
-  # cross-repo function-sharing mechanism neither repo otherwise needs.
-  identGid = ident: if ident.gid == null then ident.uid else ident.gid;
+  # The one group rule of this repository (lib/rights.nix): an unset `gid` is a User Private Group, numerically equal to `uid`,
+  # as in nixiam.posix.
+  identGid = (import ./rights.nix { inherit lib; }).resolvedGid;
 
   isNumericStr = s: builtins.match "[0-9]+" s != null;
 

@@ -69,6 +69,7 @@ own identity source.
 | `packages.<system>.drbd-reactor` | `pkgs/drbd-reactor.nix`: LINBIT's DRBD event daemon with the promoter plugin, the static release of the `ck8s` repository (upstream tag plus our patches), fetched by version and checksum |
 | `lib.partitionRoles` | The fixed partition-role catalogue (`esp`, `raw`, `luks`) |
 | `lib.buildLayoutImage` | `{ pkgs }: <image builder>`, usable without the module system |
+| `lib.rights` | `resolvedGid`, `spec`, `owners`, `officeViews`, `missingIdentities`, `officeViewsSound`: identity table and placement rows to ownership and office-view rows (pure) |
 | `checks.<system>.*` | Evaluation, purity, leak, and build-level checks (see below) |
 | `formatter.<system>` | `nixfmt-rfc-style` |
 
