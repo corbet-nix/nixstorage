@@ -1,6 +1,6 @@
 # drbd-reactor: LINBIT's DRBD event daemon with the promoter plugin (simple HA for DRBD resources), and drbd-reactorctl. The release
-# of the ck8s repository: the upstream tag with our patches, its tests run, built as static x86_64 Linux binaries when it was shipped
-# (ck8s patches/drbd-reactor.pin), fetched by version and checksum; nothing is compiled here. The archive also holds the upstream
+# of ck8s: the upstream tag with our patches, its tests run, built as static x86_64 Linux binaries when it was shipped
+# (ck8s patches/drbd-reactor.pin), fetched from the forge's package registry by version and checksum; nothing is compiled here. The archive also holds the upstream
 # example unit and the man pages. To move to a new release, change `release`, `version` and the hash together: the hash is the
 # release's SHA256SUMS line for the archive, as SRI (`nix hash convert --hash-algo sha256 --to sri <hex>`).
 { lib
@@ -16,7 +16,7 @@ stdenvNoCC.mkDerivation rec {
   release = "0.1.0";
 
   src = fetchurl {
-    url = "https://git.corbet.ch/corbet-infra/ck8s/releases/download/v${release}/drbd-reactor-${version}-linux-amd64.tar.gz";
+    url = "https://git.corbet.ch/api/packages/corbet-infra/generic/ck8s/${release}/drbd-reactor-${version}-linux-amd64.tar.gz";
     hash = "sha256-vvujnEs4xI5ogQj5YegAp3fbg4uRGN1E1vMhxqm7GH8=";
   };
 

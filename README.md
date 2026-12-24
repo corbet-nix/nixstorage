@@ -66,7 +66,7 @@ own identity source.
 | `systemManagerModules.shape`, `.delivery`, `.reconciler`, `.disks`, `.layout` | The same five modules on system-manager's option surface |
 | `systemManagerModules.default` | Imports the five system-manager modules above (`shapeConverge`, `scrub`, `csrm`, `zpoolScrubHealth`, `drbdInit`, and `officeViews` are NixOS-only) |
 | `overlays.drbd` | `overlays/drbd.nix`: `drbd-reactor` and the two nixpkgs fixes the DRBD platform needs (`drbd` with the host keyutils library, `coccinelle` without its broken pcre input) |
-| `packages.<system>.drbd-reactor` | `pkgs/drbd-reactor.nix`: LINBIT's DRBD event daemon with the promoter plugin, the static release of the `ck8s` repository (upstream tag plus our patches), fetched by version and checksum |
+| `packages.<system>.drbd-reactor` | `pkgs/drbd-reactor.nix`: LINBIT's DRBD event daemon with the promoter plugin, the static `ck8s` release (upstream tag plus our patches), fetched from the forge's package registry by version and checksum |
 | `lib.partitionRoles` | The fixed partition-role catalogue (`esp`, `raw`, `luks`) |
 | `lib.buildLayoutImage` | `{ pkgs }: <image builder>`, usable without the module system |
 | `lib.rights` | `resolvedGid`, `spec`, `owners`, `officeViews`, `missingIdentities`, `officeViewsSound`: identity table and placement rows to ownership and office-view rows (pure) |
