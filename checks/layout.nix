@@ -49,6 +49,7 @@ in
     ./check-verify-service-never-wanted-by-multi-user-target.nix
     ./check-verify-fromDisk-resolves-device-from-nixstorage-disks.nix
     ./check-verify-explicit-device-overrides-fromDisk.nix
+    ./check-verify-fromDisk-helper-accepts-a-valid-config.nix
     ./check-verify-fromDisk-unresolved-fails-the-build.nix
     ./check-verify-no-device-no-fromDisk-fails-the-build-without-nixstorage.nix
   ];

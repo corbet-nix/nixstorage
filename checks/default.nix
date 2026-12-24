@@ -566,6 +566,18 @@ let
         ) "expected nixstorage.zpoolScrubHealth to emit no service or timer when disabled"
       )
 
+      # Control for the refusals below: the same helper accepts a valid configuration, so they do not pass on a typo.
+      (check "zpool-scrub-health/valid-configuration-builds" (!(zpoolScrubHealthBuildFails {
+        nixstorage.zpoolScrubHealth = {
+          enable = true;
+          script = stubScrubHealthScript;
+          pools = [ "tank" ];
+          pushUrl = "http://127.0.0.1:8481";
+          group = "storage";
+          tokenFile = "/run/secrets/token";
+        };
+      })) "expected a valid nixstorage.zpoolScrubHealth configuration to build, but it failed")
+
       # --- nixstorage.zpoolScrubHealth: enabled with null tokenFile fails build ---
       (check "zpool-scrub-health/null-tokenfile-fails-the-build" (zpoolScrubHealthBuildFails {
         nixstorage.zpoolScrubHealth = {
