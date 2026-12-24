@@ -89,7 +89,7 @@ let
   buildFails =
     extraConfig:
     !(builtins.tryEval (
-      builtins.seq (evalShapeDeliveryReconciler extraConfig).system.build.toplevel true
+      builtins.seq (evalShapeDeliveryReconciler extraConfig).system.build.toplevel.drvPath true
     )).success;
 
   # One valid class and dataset with convergence enabled; the baseline the
@@ -123,7 +123,7 @@ let
 
   shapeConvergeAloneBuildFails =
     extraConfig:
-    !(builtins.tryEval (builtins.seq (evalShapeConvergeAlone extraConfig).system.build.toplevel true))
+    !(builtins.tryEval (builtins.seq (evalShapeConvergeAlone extraConfig).system.build.toplevel.drvPath true))
     .success;
 
   # `evalDisksOnly`: `nixstorage.disks` on its own -- this table has no
@@ -144,7 +144,7 @@ let
 
   disksBuildFails =
     extraConfig:
-    !(builtins.tryEval (builtins.seq (evalDisksOnly extraConfig).system.build.toplevel true)).success;
+    !(builtins.tryEval (builtins.seq (evalDisksOnly extraConfig).system.build.toplevel.drvPath true)).success;
 
   # `evalScrubOnly`: `nixstorage.scrub` on its own -- no dependency on
   # shape/delivery/reconciler/disks, same reasoning as `evalDisksOnly`
@@ -162,7 +162,7 @@ let
 
   scrubBuildFails =
     extraConfig:
-    !(builtins.tryEval (builtins.seq (evalScrubOnly extraConfig).system.build.toplevel true)).success;
+    !(builtins.tryEval (builtins.seq (evalScrubOnly extraConfig).system.build.toplevel.drvPath true)).success;
 
   evalZpoolScrubHealthOnly =
     extraConfig:
@@ -177,7 +177,7 @@ let
 
   zpoolScrubHealthBuildFails =
     extraConfig:
-    !(builtins.tryEval (builtins.seq (evalZpoolScrubHealthOnly extraConfig).system.build.toplevel true))
+    !(builtins.tryEval (builtins.seq (evalZpoolScrubHealthOnly extraConfig).system.build.toplevel.drvPath true))
     .success;
 
   stubScrubHealthScript = pkgs.writeScript "stub-scrub-health.sh" "#!/bin/sh\nexit 0\n";
@@ -195,7 +195,7 @@ let
 
   drbdInitBuildFails =
     extraConfig:
-    !(builtins.tryEval (builtins.seq (evalDrbdInitOnly extraConfig).system.build.toplevel true))
+    !(builtins.tryEval (builtins.seq (evalDrbdInitOnly extraConfig).system.build.toplevel.drvPath true))
     .success;
 
   stubDrbdInitPackage = pkgs.writeShellScriptBin "drbd-init" "exit 0";
@@ -213,7 +213,7 @@ let
 
   officeViewsBuildFails =
     extraConfig:
-    !(builtins.tryEval (builtins.seq (evalOfficeViewsOnly extraConfig).system.build.toplevel true))
+    !(builtins.tryEval (builtins.seq (evalOfficeViewsOnly extraConfig).system.build.toplevel.drvPath true))
     .success;
 
   # The published default module set, exactly as a caller importing
@@ -765,7 +765,7 @@ let
           viewUnitNames = lib.filter (name: lib.hasPrefix "nixstorage-office-view-" name) (
             lib.attrNames cfg.systemd.services
           );
-          toplevel = builtins.tryEval (builtins.seq cfg.system.build.toplevel true);
+          toplevel = builtins.tryEval (builtins.seq cfg.system.build.toplevel.drvPath true);
         in
         check "office-views/no-mount-script-no-views-is-inert"
           (

@@ -37,7 +37,7 @@ let
   # closure (in particular, never forces any `images.*.result` derivation).
   layoutBuildFails =
     extraConfig:
-    !(builtins.tryEval (builtins.seq (evalLayoutOnly extraConfig).system.build.toplevel true)).success;
+    !(builtins.tryEval (builtins.seq (evalLayoutOnly extraConfig).system.build.toplevel.drvPath true)).success;
 
   # `evalLayoutWithDisks`: layout PLUS the real `nixstorage.disks` table (modules/disks.nix,
   # this same repo) -- used only by the fixtures below that specifically exercise
@@ -59,7 +59,7 @@ let
 
   layoutWithDisksBuildFails =
     extraConfig:
-    !(builtins.tryEval (builtins.seq (evalLayoutWithDisks extraConfig).system.build.toplevel true))
+    !(builtins.tryEval (builtins.seq (evalLayoutWithDisks extraConfig).system.build.toplevel.drvPath true))
     .success;
 
   check = name: ok: detail: { inherit name ok detail; };
