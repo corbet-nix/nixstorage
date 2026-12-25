@@ -169,7 +169,7 @@ in
   #
   # ⚠ nixiam's own posix/identity module (`nixiam.posix.identities`/`.groups`/`.podSecurity`
   # -- `modules/reconciler.nix`'s own declared cross-repo contract, see that file's header) is
-  # real and shipped. `git+https://git.corbet.ch/corbet-nix/nixiam-corbet-ch.git` above is published and resolves
+  # real and shipped. `git+https://git.corbet.ch/corbet-nix/nixiam.git` above is published and resolves
   # normally -- see flake.lock and README's "Why nixstorage depends on nixiam" section.
   checks = forAllSystems (
     system:

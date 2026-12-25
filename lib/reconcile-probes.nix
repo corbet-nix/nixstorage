@@ -5,7 +5,7 @@
 { probeFact, config }:
 
 let
-  # ── nixiam.posix: read through `lib.probeFact` (github:corbet-nix/nixhost-corbet-ch,
+  # ── nixiam.posix: read through `lib.probeFact` (github:corbet-nix/nixhost,
   # `lib/facts.nix`), see header for why. A bare `config.nixiam.posix.… or { }` cannot tell "nixiam
   # not composed here" from "nixiam composed but `identities`/`groups`/`podSecurity` moved, was
   # renamed, or was rejected by its own type" -- both silently fall back to `{ }` with a bare `or`,

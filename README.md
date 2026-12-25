@@ -11,7 +11,7 @@ Storage sits between a host and the consumers of its data. This repository
 owns that layer, not any one storage architecture: it does not assume ZFS,
 LVM, hardware RAID, or plain partitions as the thing underneath, and it never
 touches a block device. Ownership is delegated by name to
-[nixiam](https://git.corbet.ch/corbet-nix/nixiam-corbet-ch); network delivery,
+[nixiam](https://git.corbet.ch/corbet-nix/nixiam); network delivery,
 backup, boot, and filesystem tooling belong to other members of the family.
 
 ## Modules
@@ -82,8 +82,8 @@ own identity source.
 {
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
-    nixstorage.url = "git+https://git.corbet.ch/corbet-nix/nixstorage-corbet-ch.git?allRefs=1";
-    nixiam.url = "git+https://git.corbet.ch/corbet-nix/nixiam-corbet-ch.git?allRefs=1";
+    nixstorage.url = "git+https://git.corbet.ch/corbet-nix/nixstorage.git?allRefs=1";
+    nixiam.url = "git+https://git.corbet.ch/corbet-nix/nixiam.git?allRefs=1";
   };
 
   outputs = { self, nixpkgs, nixstorage, nixiam, ... }: {
@@ -497,12 +497,12 @@ Pre-alpha. All eleven modules are present and checked in.
 
 `nixstorage` is one of several small, independently usable open-source
 projects sharing a common design system:
-[nixiam](https://git.corbet.ch/corbet-nix/nixiam-corbet-ch) (the identity half,
+[nixiam](https://git.corbet.ch/corbet-nix/nixiam) (the identity half,
 consumed here by name),
-[nixshare](https://git.corbet.ch/corbet-nix/nixshare-corbet-ch),
-[nixbackup](https://git.corbet.ch/corbet-nix/nixbackup-corbet-ch),
-[nixboot](https://git.corbet.ch/corbet-nix/nixboot-corbet-ch),
-[nixvault](https://git.corbet.ch/corbet-nix/nixvault-corbet-ch), and
+[nixshare](https://git.corbet.ch/corbet-nix/nixshare),
+[nixbackup](https://git.corbet.ch/corbet-nix/nixbackup),
+[nixboot](https://git.corbet.ch/corbet-nix/nixboot),
+[nixvault](https://git.corbet.ch/corbet-nix/nixvault), and
 [nixnas](https://git.corbet.ch/corbet-nix/nixnas).
 
 ## Licence
